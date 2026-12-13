@@ -10,6 +10,7 @@ import httpx
 
 from app.core.config import settings
 from app.core.gemini_client import gemini_client
+from app.core.redaction import sanitize_error_message
 
 logger = logging.getLogger("nova.knowledge_graph")
 
@@ -27,13 +28,18 @@ class KnowledgeGraphService:
         async with httpx.AsyncClient(timeout=10.0) as client:
             for path in paths:
                 url = f"{settings.FRONTEND_URL}/api/revalidate"
-                params = {"secret": settings.REVALIDATION_SECRET, "path": path}
+                headers = {"X-Revalidation-Secret": settings.REVALIDATION_SECRET}
+                params = {"path": path}
                 try:
-                    response = await client.post(url, params=params)
+                    response = await client.post(url, headers=headers, params=params)
                     results[path] = response.status_code == 200
                     logger.info("ISR revalidation for '%s': status %d", path, response.status_code)
-                except Exception as e:
-                    logger.warning("Failed to trigger revalidation for '%s': %s", path, e)
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to trigger revalidation for '%s': %s",
+                        path,
+                        sanitize_error_message(exc),
+                    )
                     results[path] = False
         return results
 

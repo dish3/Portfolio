@@ -178,12 +178,14 @@ class PendingChange(Base):
     __table_args__ = (
         Index(
             "idx_pending_changes_proposal_lookup",
+            "entity_type",
             "proposal_key",
-            "source_version",
             "decision",
+            "source_version",
         ),
         Index(
             "uq_pending_changes_open_proposal_key",
+            "entity_type",
             "proposal_key",
             unique=True,
             postgresql_where=text("decision IS NULL AND proposal_key IS NOT NULL"),

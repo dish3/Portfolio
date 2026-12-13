@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
  * Triggered by the FastAPI ApprovalService upon human approval of a pending change.
  */
 export async function POST(request: NextRequest) {
-  const secret = request.nextUrl.searchParams.get("secret");
+  const secret = request.headers.get("x-revalidation-secret");
   const path = request.nextUrl.searchParams.get("path");
 
   const expectedSecret = process.env.REVALIDATION_SECRET || "development_revalidation_secret";

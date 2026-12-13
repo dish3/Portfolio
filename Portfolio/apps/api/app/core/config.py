@@ -4,6 +4,7 @@ Built with Pydantic Settings v2.
 """
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,35 @@ _PLACEHOLDER_INTERNAL_SECRETS = frozenset({
     "placeholder",
 })
 _PLACEHOLDER_SECRET_PREFIXES = ("your_", "generate_", "replace_", "placeholder")
+_NON_PRODUCTION_ENVS = frozenset({"development", "dev", "local", "test", "testing"})
+_HOSTED_RUNTIME_ENV_MARKERS = (
+    "RENDER",
+    "RAILWAY_ENVIRONMENT",
+    "FLY_APP_NAME",
+    "K_SERVICE",
+    "CLOUD_RUN_JOB",
+    "HEROKU_APP_NAME",
+)
+_DEV_DEFAULT_SECRETS = {
+    "INTERNAL_POLL_SECRET": frozenset({"development_internal_secret_key", "test_poll_secret"}),
+    "ADMIN_API_KEY": frozenset({"development_admin_api_key"}),
+    "JWT_SECRET": frozenset({"development_jwt_secret_key_32_characters_minimum"}),
+    "REVALIDATION_SECRET": frozenset({"development_revalidation_secret"}),
+}
 _GITHUB_REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def is_production_like_environment(environment: str | None) -> bool:
+    """Returns True for non-development, non-test environments (e.g. production, staging, preview)."""
+    normalized = (environment or "").strip().lower()
+    return normalized not in _NON_PRODUCTION_ENVS
+
+
+def _has_hosted_production_runtime_marker() -> bool:
+    for marker in _HOSTED_RUNTIME_ENV_MARKERS:
+        if os.environ.get(marker, "").strip():
+            return True
+    return os.environ.get("VERCEL_ENV", "").strip().lower() == "production"
 
 
 def is_placeholder_internal_secret(value: str | None) -> bool:
@@ -38,6 +67,62 @@ def is_placeholder_internal_secret(value: str | None) -> bool:
     if lowered in _PLACEHOLDER_INTERNAL_SECRETS:
         return True
     return lowered.startswith(_PLACEHOLDER_SECRET_PREFIXES)
+
+
+def _is_placeholder_or_default_secret(field_name: str, value: str | None) -> bool:
+    if is_placeholder_internal_secret(value):
+        return True
+    lowered = (value or "").strip().lower()
+    return lowered in _DEV_DEFAULT_SECRETS.get(field_name, frozenset())
+
+
+def validate_production_configuration(
+    cfg: "Settings",
+    *,
+    require_explicit_environment: bool = False,
+) -> None:
+    """
+    Validates that non-development deployments have explicit environment and required
+    secrets/DB configuration without revealing secret values in exceptions or logs.
+    """
+    env = (cfg.ENVIRONMENT or "").strip().lower()
+    explicit_env = "ENVIRONMENT" in cfg.model_fields_set
+
+    if not env:
+        raise RuntimeError(
+            "ENVIRONMENT must be explicitly configured; empty ENVIRONMENT is not allowed."
+        )
+
+    if require_explicit_environment and not explicit_env:
+        raise RuntimeError(
+            "ENVIRONMENT must be explicitly configured; silent default 'development' mode is disabled."
+        )
+
+    if _has_hosted_production_runtime_marker() and (
+        not explicit_env or env in {"development", "dev", "local"}
+    ):
+        raise RuntimeError(
+            "Hosted production runtime detected while ENVIRONMENT is unset or set to development. "
+            "Explicitly configure ENVIRONMENT (e.g. 'production' or 'preview')."
+        )
+
+    if not is_production_like_environment(env):
+        return
+
+    missing_or_default: list[str] = []
+    db_url = (cfg.DATABASE_URL or "").strip()
+    if not db_url or db_url.upper() == "NOT_CONFIGURED":
+        missing_or_default.append("DATABASE_URL")
+
+    for field_name in ("INTERNAL_POLL_SECRET", "ADMIN_API_KEY", "JWT_SECRET", "REVALIDATION_SECRET"):
+        if _is_placeholder_or_default_secret(field_name, getattr(cfg, field_name, "")):
+            missing_or_default.append(field_name)
+
+    if missing_or_default:
+        raise RuntimeError(
+            "Invalid configuration for non-development environment "
+            f"'{env}': missing or placeholder value(s) for {', '.join(missing_or_default)}."
+        )
 
 
 class Settings(BaseSettings):
@@ -94,6 +179,15 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
         "https://*.vercel.app"
     ]
+
+    @field_validator("ENVIRONMENT", mode="before")
+    @classmethod
+    def validate_environment_name(cls, v: Any) -> str:
+        if not isinstance(v, str) or not v.strip():
+            raise ValueError(
+                "ENVIRONMENT cannot be empty; configure 'development', 'test', 'staging', 'preview', or 'production'."
+            )
+        return v.strip().lower()
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

@@ -17,7 +17,7 @@ _QUERY_SECRET_RE = re.compile(
     re.IGNORECASE,
 )
 _AUTH_HEADER_RE = re.compile(
-    r"((?:Bearer|Basic)\s+|x-goog-api-key:\s*)[A-Za-z0-9._\-+/=]+",
+    r"((?:Bearer|Basic)\s+|(?:x-goog-api-key|x-revalidation-secret|x-internal-secret|x-admin-api-key):\s*)[A-Za-z0-9._\-+/=]+",
     re.IGNORECASE,
 )
 _TOKEN_PREFIX_RE = re.compile(
