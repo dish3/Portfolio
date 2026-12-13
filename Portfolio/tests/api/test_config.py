@@ -7,7 +7,7 @@ import secrets
 import pytest
 from pydantic import ValidationError
 
-from apps.api.app.core.config import Settings
+from apps.api.app.core.config import Settings, validate_production_configuration
 
 
 def test_configuration_defaults() -> None:
@@ -75,3 +75,80 @@ def test_github_repositories_parsing_and_validation() -> None:
 
     with pytest.raises(ValidationError, match="Invalid GitHub repository format"):
         Settings(_env_file=None, GITHUB_REPOSITORIES="invalid_repo_without_slash")
+
+
+def test_empty_environment_rejected() -> None:
+    """Rejects explicit empty/whitespace ENVIRONMENT values."""
+    with pytest.raises(ValidationError, match="ENVIRONMENT cannot be empty"):
+        Settings(_env_file=None, ENVIRONMENT="   ")
+
+
+def test_production_validation_rejects_silent_default_in_hosted_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Task 3: Production/hosted runtimes fail closed if ENVIRONMENT silently defaults to development."""
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    cfg = Settings(_env_file=None)
+    with pytest.raises(RuntimeError, match="Hosted production runtime detected"):
+        validate_production_configuration(cfg)
+
+
+def test_production_validation_rejects_missing_or_placeholder_secrets_without_leaking_values() -> None:
+    """Task 3: Production startup rejects default secrets/missing DB URL without exposing secret values."""
+    poll_secret = f"prod-poll-{secrets.token_hex(12)}"
+    cfg = Settings(
+        _env_file=None,
+        ENVIRONMENT="production",
+        INTERNAL_POLL_SECRET=poll_secret,
+    )
+    with pytest.raises(RuntimeError) as exc_info:
+        validate_production_configuration(cfg, require_explicit_environment=True)
+
+    msg = str(exc_info.value)
+    assert "DATABASE_URL" in msg
+    assert "ADMIN_API_KEY" in msg
+    assert "JWT_SECRET" in msg
+    assert "REVALIDATION_SECRET" in msg
+    assert poll_secret not in msg
+    assert "development_admin_api_key" not in msg
+
+
+def test_production_validation_succeeds_with_explicit_complete_config() -> None:
+    """Complete production configuration passes validate_production_configuration cleanly."""
+    cfg = Settings(
+        _env_file=None,
+        ENVIRONMENT="production",
+        DATABASE_URL="postgresql://user:pass@localhost:5432/nova",
+        INTERNAL_POLL_SECRET=secrets.token_hex(16),
+        ADMIN_API_KEY=secrets.token_hex(16),
+        JWT_SECRET=secrets.token_hex(24),
+        REVALIDATION_SECRET=secrets.token_hex(16),
+    )
+    validate_production_configuration(cfg, require_explicit_environment=True)
+
+
+def test_create_application_and_get_engine_fail_closed_in_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Task 3: App factory and DB engine reject misconfigured production / missing pgvector."""
+    from apps.api.app import main as main_mod
+    from apps.api.app.core import database as db_mod
+    from apps.api.app.models import db_models
+
+    # Missing production config fails closed even without ASGI startup lifespan
+    monkeypatch.setattr(main_mod.settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(main_mod.settings, "DATABASE_URL", "")
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        main_mod.create_application()
+
+    # Missing pgvector fails closed when get_engine runs in production
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@localhost:5432/nova")
+    monkeypatch.setenv("INTERNAL_POLL_SECRET", secrets.token_hex(16))
+    monkeypatch.setenv("ADMIN_API_KEY", secrets.token_hex(16))
+    monkeypatch.setenv("JWT_SECRET", secrets.token_hex(24))
+    monkeypatch.setenv("REVALIDATION_SECRET", secrets.token_hex(16))
+    monkeypatch.setattr(db_models, "HAS_PGVECTOR", False)
+    with pytest.raises(RuntimeError, match="pgvector Python package is required"):
+        db_mod.get_engine()

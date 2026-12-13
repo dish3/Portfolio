@@ -9,21 +9,27 @@ unbounded Numeric(asdecimal=False) round-trips, and isolated pgvector checks.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, date, datetime
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from app.api.v1 import projects as projects_router
-from app.core.database import get_db
+from app.core.database import get_db, verify_pgvector_server_support
 from app.main import app
 from app.models.db_models import (
     Certificate,
+    ChatMessage,
     Connector,
     LeetCodeSnapshot,
     PendingChange,
     Project,
+    ProjectSkill,
     ResumeVersion,
     Skill,
+    TimelineEvent,
+    Update,
+    Visit,
 )
 from app.schemas.models import PendingChangeCreate, ProjectResponse, ReviewChangeRequest
 from app.services.approval import ApprovalService
@@ -482,3 +488,176 @@ async def test_pgvector_round_trip_when_server_extension_installed(
         got = await db.get(Skill, skill_id)
         assert got is not None
         assert len(got.embedding) == 768
+
+
+@pytest.mark.asyncio
+async def test_pgvector_server_check_fails_closed_in_production_when_extension_missing(
+    pg_engine,
+    has_pgvector_extension: bool,
+) -> None:
+    """Task 3 & 6: Server capability check fails in production when PostgreSQL lacks pgvector."""
+    if has_pgvector_extension:
+        await verify_pgvector_server_support(pg_engine, "production")
+    else:
+        with pytest.raises(RuntimeError, match="missing|does not have"):
+            await verify_pgvector_server_support(pg_engine, "production")
+
+
+@pytest.mark.asyncio
+async def test_skills_and_project_skills_fk_cascade(
+    pg_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Task 6: Skill non-vector columns and ProjectSkill FK cascade behavior in PostgreSQL."""
+    async with pg_session_factory() as db:
+        skill = Skill(
+            name="PostgreSQL",
+            category="tool",
+            proficiency=5,
+            first_seen=date(2025, 1, 15),
+        )
+        project = Project(
+            slug="cascade-proj",
+            title="Cascade Project",
+            source="github",
+            tech_stack=["PostgreSQL"],
+        )
+        db.add_all([skill, project])
+        await db.flush()
+
+        assoc = ProjectSkill(project_id=project.id, skill_id=skill.id)
+        db.add(assoc)
+        await db.commit()
+        project_id, skill_id = project.id, skill.id
+
+    async with pg_session_factory() as db:
+        fetched_skill = await db.get(Skill, skill_id)
+        assert fetched_skill is not None
+        assert fetched_skill.name == "PostgreSQL"
+        assert fetched_skill.category == "tool"
+        assert fetched_skill.proficiency == 5
+        assert fetched_skill.first_seen == date(2025, 1, 15)
+
+        fetched_project = await db.get(Project, project_id)
+        assert fetched_project is not None
+        await db.delete(fetched_project)
+        await db.commit()
+
+    async with pg_session_factory() as db:
+        remaining = (
+            await db.execute(
+                select(ProjectSkill).where(ProjectSkill.skill_id == skill_id)
+            )
+        ).scalars().all()
+        assert remaining == []
+        assert await db.get(Skill, skill_id) is not None
+
+
+@pytest.mark.asyncio
+async def test_timeline_events_and_updates_fk_set_null_and_defaults(
+    pg_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Task 6: TimelineEvent and Update persistence, defaults, and ON DELETE SET NULL."""
+    published_dt = datetime(2026, 9, 10, 14, 30, tzinfo=UTC)
+    async with pg_session_factory() as db:
+        project = Project(
+            slug="timeline-update-proj",
+            title="Timeline Update Project",
+            source="manual",
+            started_at=date(2026, 9, 1),
+        )
+        db.add(project)
+        await db.flush()
+
+        event = TimelineEvent(
+            type="hackathon",
+            title="NOVA Launch",
+            description="Built initial OS.",
+            date=date(2026, 9, 15),
+            related_project_id=project.id,
+        )
+        update_row = Update(
+            source="github",
+            raw_content="Shipped v1",
+            ai_summary="Initial release completed.",
+            media_url="https://example.com/demo.png",
+            related_project_id=project.id,
+            published_at=published_dt,
+        )
+        db.add_all([event, update_row])
+        await db.commit()
+        project_id, event_id, update_id = project.id, event.id, update_row.id
+
+    async with pg_session_factory() as db:
+        got_event = await db.get(TimelineEvent, event_id)
+        got_update = await db.get(Update, update_id)
+        assert got_event is not None
+        assert got_event.status == "draft"
+        assert got_event.date == date(2026, 9, 15)
+        assert got_event.related_project_id == project_id
+
+        assert got_update is not None
+        assert got_update.status == "draft"
+        assert got_update.published_at == published_dt
+        assert got_update.related_project_id == project_id
+
+        proj = await db.get(Project, project_id)
+        assert proj is not None
+        await db.delete(proj)
+        await db.commit()
+
+    async with pg_session_factory() as db:
+        event_after = await db.get(TimelineEvent, event_id)
+        update_after = await db.get(Update, update_id)
+        assert event_after is not None and event_after.related_project_id is None
+        assert update_after is not None and update_after.related_project_id is None
+
+
+@pytest.mark.asyncio
+async def test_visits_and_chat_messages_round_trips_and_defaults(
+    pg_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Task 6: Visit and ChatMessage round-trips, defaults, and nullable columns."""
+    async with pg_session_factory() as db:
+        visit_default = Visit(path="/projects", session_id="sess-1")
+        visit_recruiter = Visit(
+            path="/",
+            country="US",
+            referrer="https://github.com",
+            is_recruiter_mode=True,
+            session_id="sess-2",
+        )
+        msg_nulls = ChatMessage()
+        msg_full = ChatMessage(
+            session_id="sess-2",
+            role="assistant",
+            content="Here are Disha's recent FastAPI projects.",
+        )
+        db.add_all([visit_default, visit_recruiter, msg_nulls, msg_full])
+        await db.commit()
+        v1_id, v2_id = visit_default.id, visit_recruiter.id
+        m1_id, m2_id = msg_nulls.id, msg_full.id
+
+    async with pg_session_factory() as db:
+        got_v1 = await db.get(Visit, v1_id)
+        got_v2 = await db.get(Visit, v2_id)
+        got_m1 = await db.get(ChatMessage, m1_id)
+        got_m2 = await db.get(ChatMessage, m2_id)
+
+        assert got_v1 is not None
+        assert got_v1.is_recruiter_mode is False
+        assert got_v1.country is None
+        assert got_v1.visited_at is not None
+
+        assert got_v2 is not None
+        assert got_v2.is_recruiter_mode is True
+        assert got_v2.country == "US"
+
+        assert got_m1 is not None
+        assert got_m1.session_id is None
+        assert got_m1.role is None
+        assert got_m1.content is None
+        assert got_m1.created_at is not None
+
+        assert got_m2 is not None
+        assert got_m2.role == "assistant"
+        assert "FastAPI" in (got_m2.content or "")

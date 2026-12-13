@@ -78,6 +78,27 @@ def test_pending_changes_structure() -> None:
     assert required_cols.issubset(columns)
 
 
+def test_pending_changes_index_metadata() -> None:
+    """Task 1: Verifies PendingChange index columns and partial predicate match migration 002."""
+    indexes_by_name = {idx.name: idx for idx in PendingChange.__table__.indexes}
+
+    unique_idx = indexes_by_name["uq_pending_changes_open_proposal_key"]
+    assert unique_idx.unique is True
+    assert [col.name for col in unique_idx.columns] == ["entity_type", "proposal_key"]
+    where_clause = unique_idx.dialect_options["postgresql"]["where"]
+    assert where_clause is not None
+    assert "decision IS NULL AND proposal_key IS NOT NULL" in str(where_clause)
+
+    lookup_idx = indexes_by_name["idx_pending_changes_proposal_lookup"]
+    assert lookup_idx.unique is False
+    assert [col.name for col in lookup_idx.columns] == [
+        "entity_type",
+        "proposal_key",
+        "decision",
+        "source_version",
+    ]
+
+
 def test_orm_postgres_column_types() -> None:
     """Verifies ORM column mappings match PostgreSQL schema types."""
     assert isinstance(Project.__table__.c.tech_stack.type, ARRAY)

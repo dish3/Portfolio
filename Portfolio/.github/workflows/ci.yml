@@ -40,6 +40,9 @@ jobs:
       - name: Typecheck Frontend
         run: npm run typecheck --workspace=apps/web
 
+      - name: Test Frontend
+        run: npm run test --workspace=apps/web
+
       - name: Build Frontend
         env:
           NEXT_PUBLIC_APP_URL: "https://portfolio.os"

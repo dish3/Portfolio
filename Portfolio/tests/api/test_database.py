@@ -4,8 +4,12 @@ Verifies driver URL transformation, error handling for missing URL,
 and dependency overrides without requiring live Supabase credentials.
 """
 
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
-from app.core.database import build_async_database_url
+from app.core.database import build_async_database_url, verify_pgvector_server_support
+from app.models import db_models
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 
 def test_build_async_database_url_transformation() -> None:
@@ -30,3 +34,26 @@ def test_build_async_database_url_fails_on_empty() -> None:
 
     with pytest.raises(ValueError, match="DATABASE_URL is not configured"):
         build_async_database_url("NOT_CONFIGURED")
+
+
+@pytest.mark.asyncio
+async def test_verify_pgvector_server_support_fails_when_extension_missing_in_production() -> None:
+    """Task 3: Production fails closed when PostgreSQL lacks the vector extension."""
+    mock_result = MagicMock()
+    mock_result.scalar.return_value = False
+    mock_conn = AsyncMock(spec=AsyncConnection)
+    mock_conn.execute = AsyncMock(return_value=mock_result)
+
+    with pytest.raises(RuntimeError, match="missing the required 'vector'|does not have the required 'vector'"):
+        await verify_pgvector_server_support(mock_conn, "production")
+
+    # Local dev/test environments do not require live server extension
+    await verify_pgvector_server_support(mock_conn, "development")
+    await verify_pgvector_server_support(mock_conn, "test")
+
+
+def test_ensure_pgvector_available_rejects_empty_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Empty environment name fails closed when pgvector Python package is missing."""
+    monkeypatch.setattr(db_models, "HAS_PGVECTOR", False)
+    with pytest.raises(RuntimeError, match="pgvector Python package is required"):
+        db_models.ensure_pgvector_available("")

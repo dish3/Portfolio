@@ -88,10 +88,14 @@ async def drop_integration_schema(conn: AsyncConnection) -> None:
     """Drops disposable integration tables in reverse dependency order."""
     for table_name in (
         "project_skills",
+        "timeline_events",
+        "updates",
         "certificates",
         "resume_versions",
         "leetcode_snapshots",
         "pending_changes",
+        "visits",
+        "chat_messages",
         "projects",
         "skills",
         "connectors",
@@ -170,6 +174,33 @@ async def create_pre_002_schema(conn: AsyncConnection) -> None:
     )
     await conn.exec_driver_sql(
         """
+        create table timeline_events (
+          id uuid primary key default gen_random_uuid(),
+          type text,
+          title text,
+          description text,
+          date date,
+          related_project_id uuid references projects(id) on delete set null,
+          status text default 'draft'
+        );
+        """
+    )
+    await conn.exec_driver_sql(
+        """
+        create table updates (
+          id uuid primary key default gen_random_uuid(),
+          source text,
+          raw_content text,
+          ai_summary text,
+          media_url text,
+          related_project_id uuid references projects(id) on delete set null,
+          published_at timestamptz,
+          status text default 'draft'
+        );
+        """
+    )
+    await conn.exec_driver_sql(
+        """
         create table pending_changes (
           id uuid primary key default gen_random_uuid(),
           agent text not null,
@@ -221,6 +252,30 @@ async def create_pre_002_schema(conn: AsyncConnection) -> None:
         """
     )
     await conn.exec_driver_sql(
+        """
+        create table visits (
+          id uuid primary key default gen_random_uuid(),
+          visited_at timestamptz default now(),
+          path text,
+          country text,
+          referrer text,
+          is_recruiter_mode boolean default false,
+          session_id text
+        );
+        """
+    )
+    await conn.exec_driver_sql(
+        """
+        create table chat_messages (
+          id uuid primary key default gen_random_uuid(),
+          session_id text,
+          role text,
+          content text,
+          created_at timestamptz default now()
+        );
+        """
+    )
+    await conn.exec_driver_sql(
         "create index if not exists idx_projects_status on projects (status);"
     )
     await conn.exec_driver_sql(
@@ -228,6 +283,12 @@ async def create_pre_002_schema(conn: AsyncConnection) -> None:
     )
     await conn.exec_driver_sql(
         "create index if not exists idx_pending_changes_created_at on pending_changes (created_at desc);"
+    )
+    await conn.exec_driver_sql(
+        "create index if not exists idx_timeline_events_date on timeline_events (date desc);"
+    )
+    await conn.exec_driver_sql(
+        "create index if not exists idx_updates_published_at on updates (published_at desc);"
     )
 
 

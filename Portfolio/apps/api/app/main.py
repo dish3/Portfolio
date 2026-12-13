@@ -14,6 +14,9 @@ for _p in [str(_api_dir), str(_root_dir)]:
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
 from app.api.v1.health import router as root_health_router
 from app.api.v1.router import api_v1_router
 from app.core.config import (
@@ -24,8 +27,6 @@ from app.core.config import (
 from app.core.database import get_engine, verify_pgvector_server_support
 from app.core.logging import logger
 from app.models.db_models import ensure_pgvector_available
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 
 
 def create_application() -> FastAPI:

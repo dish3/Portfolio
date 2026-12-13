@@ -4,9 +4,10 @@ Populates initial development test records for local verification.
 All seed records are explicitly marked as development/test data.
 """
 
-import sys
 import asyncio
 import logging
+import sys
+from datetime import date
 from pathlib import Path
 
 # Ensure root and apps/api are in sys.path
@@ -17,9 +18,9 @@ for _p in [str(_root_dir), str(_api_dir)]:
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from sqlalchemy import select, func
 from app.core.database import get_session_factory
-from app.models.db_models import Skill, Project, Connector
+from app.models.db_models import Connector, Project, Skill
+from sqlalchemy import func, select
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("seed")
@@ -39,7 +40,7 @@ DEV_SEED_PROJECT = {
     "live_demo_url": "https://portfolio.os",
     "tech_stack": ["FastAPI", "Next.js", "Python", "TypeScript", "PostgreSQL", "pgvector", "Tailwind CSS"],
     "status": "published",
-    "started_at": "2026-09-01",
+    "started_at": date(2026, 9, 1),
 }
 
 DEV_SEED_SKILLS = [
