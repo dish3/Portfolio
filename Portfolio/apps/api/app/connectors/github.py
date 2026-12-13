@@ -3,18 +3,20 @@ GitHub Platform Connector.
 Sourced from NOVA_01 §2, §7 and NOVA_07 §1.
 """
 
-import hmac
 import hashlib
+import hmac
 import logging
-from typing import List, Dict, Any, Optional
+
 import httpx
+
+from app.connectors.base import DraftChange, RawItem
+from app.connectors.github_auth import GitHubAppAuth, github_app_auth
 from app.core.config import settings
-from app.connectors.base import Connector, RawItem, DraftChange
 
 logger = logging.getLogger("nova.connectors.github")
 
 
-def verify_github_signature(payload_bytes: bytes, signature_header: Optional[str], secret: str) -> bool:
+def verify_github_signature(payload_bytes: bytes, signature_header: str | None, secret: str) -> bool:
     if not signature_header or not secret:
         return False
 
@@ -33,22 +35,60 @@ def verify_github_signature(payload_bytes: bytes, signature_header: Optional[str
 class GitHubConnector:
     name: str = "github"
 
-    def __init__(self, username: Optional[str] = None, token: Optional[str] = None):
+    def __init__(
+        self,
+        username: str | None = None,
+        token: str | None = None,
+        app_auth: GitHubAppAuth | None = None,
+    ):
         self.username = username or settings.GITHUB_USERNAME
-        self.token = token or getattr(settings, "GITHUB_CLIENT_SECRET", "")
+        self.token = token or settings.GITHUB_TOKEN or getattr(settings, "GITHUB_CLIENT_SECRET", "")
         self.base_url = "https://api.github.com"
+        self.app_auth = app_auth or github_app_auth
 
-    def _get_headers(self) -> Dict[str, str]:
+    async def get_headers(self) -> dict[str, str]:
+        """
+        Asynchronously builds GitHub API request headers.
+        Prioritizes GitHub App installation token (refreshing automatically if needed).
+        Falls back to PAT / static token if App credentials are not configured.
+        """
         headers = {
             "Accept": "application/vnd.github.v3+json",
             "User-Agent": "NOVA-Portfolio-OS",
         }
-        if self.token:
-            headers["Authorization"] = f"token {self.token}"
+        token: str | None = None
+
+        if self.app_auth and self.app_auth.is_configured():
+            try:
+                token = await self.app_auth.get_installation_token()
+            except Exception as e:
+                logger.error("Failed to acquire GitHub App installation token: %s", type(e).__name__)
+                raise
+        elif self.token:
+            token = self.token
+
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        return headers
+
+    def _get_headers(self) -> dict[str, str]:
+        """
+        Synchronous headers fallback (uses cached App token if available, else static token).
+        """
+        headers = {
+            "Accept": "application/vnd.github.v3+json",
+            "User-Agent": "NOVA-Portfolio-OS",
+        }
+        token = self.token
+        if self.app_auth and self.app_auth.is_token_valid():
+            token = self.app_auth._cached_token
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         return headers
 
     async def fetch_repository(self, owner: str, repo: str) -> RawItem:
-        async with httpx.AsyncClient(timeout=15.0, headers=self._get_headers()) as client:
+        headers = await self.get_headers()
+        async with httpx.AsyncClient(timeout=15.0, headers=headers) as client:
             repo_res = await client.get(f"{self.base_url}/repos/{owner}/{repo}")
             if repo_res.status_code != 200:
                 logger.error("Failed to fetch GitHub repo %s/%s: %d", owner, repo, repo_res.status_code)
@@ -70,9 +110,13 @@ class GitHubConnector:
                 languages = lang_res.json()
 
             commits = []
+            latest_commit_sha = None
             commits_res = await client.get(f"{self.base_url}/repos/{owner}/{repo}/commits?per_page=5")
             if commits_res.status_code == 200:
-                commits = [c.get("commit", {}).get("message", "") for c in commits_res.json()]
+                commits_json = commits_res.json()
+                commits = [c.get("commit", {}).get("message", "") for c in commits_json]
+                if commits_json and isinstance(commits_json[0], dict):
+                    latest_commit_sha = commits_json[0].get("sha")
 
             payload = {
                 "name": repo_data.get("name"),
@@ -83,6 +127,7 @@ class GitHubConnector:
                 "languages": list(languages.keys()),
                 "readme": readme_text,
                 "recent_commits": commits,
+                "latest_commit_sha": latest_commit_sha,
                 "default_branch": repo_data.get("default_branch", "main"),
                 "pushed_at": repo_data.get("pushed_at"),
             }

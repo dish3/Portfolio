@@ -4,7 +4,8 @@ Sourced from NOVA_01 §7 and NOVA_07 §4.
 """
 
 from typing import List
-from apps.api.app.connectors.base import Connector, RawItem, DraftChange
+
+from apps.api.app.connectors.base import Connector, DraftChange, RawItem
 
 
 class DummyConnector:

@@ -5,14 +5,15 @@ Sourced from NOVA_01 §2 and NOVA_06 §15.
 """
 
 from typing import AsyncGenerator, Optional
-from urllib.parse import urlparse, parse_qs, urlunparse, urlencode
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+
 from sqlalchemy.ext.asyncio import (
-    AsyncSession,
     AsyncEngine,
+    AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
-from app.core.config import settings
+
 from app.core.logging import logger
 
 
@@ -58,7 +59,10 @@ def get_engine() -> AsyncEngine:
     """
     global _engine, _session_factory, _last_url
     from app.core.config import Settings
+    from app.models.db_models import ensure_pgvector_available
+
     current_settings = Settings()
+    ensure_pgvector_available(current_settings.ENVIRONMENT)
     current_url = current_settings.DATABASE_URL
     if _engine is None or _last_url != current_url:
         _last_url = current_url

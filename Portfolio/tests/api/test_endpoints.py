@@ -5,10 +5,10 @@ use hardcoded fallback data when the database returns empty results.
 """
 
 from unittest.mock import AsyncMock, MagicMock
+
 import pytest
+from app.core.database import get_db
 from fastapi.testclient import TestClient
-from apps.api.app.main import app
-from apps.api.app.core.database import get_db
 
 
 @pytest.fixture
@@ -22,7 +22,10 @@ def mock_db_empty() -> AsyncMock:
     return mock_session
 
 
-def test_projects_endpoint_returns_empty_when_no_records_in_db(mock_db_empty: AsyncMock) -> None:
+def test_projects_endpoint_returns_empty_when_no_records_in_db(
+    client: TestClient,
+    mock_db_empty: AsyncMock,
+) -> None:
     """
     CRITICAL CHECK: When database has 0 published projects,
     endpoint must return empty array [] rather than the old hardcoded mock data.
@@ -30,21 +33,24 @@ def test_projects_endpoint_returns_empty_when_no_records_in_db(mock_db_empty: As
     async def override_get_db():
         yield mock_db_empty
 
-    app.dependency_overrides[get_db] = override_get_db
+    target_app = client.app
+    target_app.dependency_overrides[get_db] = override_get_db
 
     try:
-        with TestClient(app) as client:
-            response = client.get("/api/v1/projects")
-            assert response.status_code == 200
-            data = response.json()
-            # Must be empty list, NOT the hardcoded INITIAL_PHASE1_PROJECTS mock
-            assert data == []
-            assert mock_db_empty.execute.called
+        response = client.get("/api/v1/projects")
+        assert response.status_code == 200
+        data = response.json()
+        # Must be empty list, NOT the hardcoded INITIAL_PHASE1_PROJECTS mock
+        assert data == []
+        assert mock_db_empty.execute.called
     finally:
-        app.dependency_overrides.clear()
+        target_app.dependency_overrides.pop(get_db, None)
 
 
-def test_skills_endpoint_returns_empty_when_no_records_in_db(mock_db_empty: AsyncMock) -> None:
+def test_skills_endpoint_returns_empty_when_no_records_in_db(
+    client: TestClient,
+    mock_db_empty: AsyncMock,
+) -> None:
     """
     CRITICAL CHECK: When database has 0 skills,
     endpoint must return empty array [] rather than the old hardcoded mock data.
@@ -52,14 +58,14 @@ def test_skills_endpoint_returns_empty_when_no_records_in_db(mock_db_empty: Asyn
     async def override_get_db():
         yield mock_db_empty
 
-    app.dependency_overrides[get_db] = override_get_db
+    target_app = client.app
+    target_app.dependency_overrides[get_db] = override_get_db
 
     try:
-        with TestClient(app) as client:
-            response = client.get("/api/v1/skills")
-            assert response.status_code == 200
-            data = response.json()
-            assert data == []
-            assert mock_db_empty.execute.called
+        response = client.get("/api/v1/skills")
+        assert response.status_code == 200
+        data = response.json()
+        assert data == []
+        assert mock_db_empty.execute.called
     finally:
-        app.dependency_overrides.clear()
+        target_app.dependency_overrides.pop(get_db, None)

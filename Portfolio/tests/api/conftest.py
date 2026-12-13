@@ -4,8 +4,9 @@ Pytest Fixtures for FastAPI Backend Tests.
 
 import pytest
 from fastapi.testclient import TestClient
-from apps.api.app.main import app
+
 from apps.api.app.core.config import settings
+from apps.api.app.main import app
 
 
 @pytest.fixture(scope="session")

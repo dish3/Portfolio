@@ -3,21 +3,25 @@ Test Suite for Database Models & Schema Structure.
 Sourced from NOVA_02_Database_Design.md.
 """
 
+import uuid
+from datetime import UTC, datetime
+
+import pytest
+from sqlalchemy import Numeric
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+
+from apps.api.app.models import db_models
 from apps.api.app.models.db_models import (
     Base,
-    Skill,
-    Project,
-    ProjectSkill,
     Certificate,
-    TimelineEvent,
-    Update,
-    PendingChange,
-    ResumeVersion,
     Connector,
     LeetCodeSnapshot,
-    Visit,
-    ChatMessage,
+    PendingChange,
+    Project,
+    ResumeVersion,
 )
+from apps.api.app.schemas.models import ProjectResponse
 
 
 def test_required_tables_present() -> None:
@@ -72,3 +76,51 @@ def test_pending_changes_structure() -> None:
         "ai_rationale", "created_at", "reviewed_at", "decision"
     }
     assert required_cols.issubset(columns)
+
+
+def test_orm_postgres_column_types() -> None:
+    """Verifies ORM column mappings match PostgreSQL schema types."""
+    assert isinstance(Project.__table__.c.tech_stack.type, ARRAY)
+    assert isinstance(Certificate.__table__.c.related_skill_ids.type, ARRAY)
+    assert isinstance(Certificate.__table__.c.related_skill_ids.type.item_type, PG_UUID)
+    for model_cls, col_name in (
+        (PendingChange, "diff"),
+        (ResumeVersion, "content_json"),
+        (Connector, "config"),
+        (LeetCodeSnapshot, "raw"),
+    ):
+        assert isinstance(model_cls.__table__.c[col_name].type, JSONB)
+
+    rating_type = LeetCodeSnapshot.__table__.c.contest_rating.type
+    assert isinstance(rating_type, Numeric)
+    assert rating_type.precision is None
+    assert rating_type.scale is None
+    assert rating_type.asdecimal is False
+
+
+def test_ensure_pgvector_available_enforces_non_dev(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Non-development environments fail fast when pgvector package is unavailable."""
+    monkeypatch.setattr(db_models, "HAS_PGVECTOR", False)
+
+    # Local dev/test modes allow fallback for offline unit tests
+    db_models.ensure_pgvector_available("development")
+    db_models.ensure_pgvector_available("test")
+
+    with pytest.raises(RuntimeError, match="pgvector Python package is required"):
+        db_models.ensure_pgvector_available("production")
+
+    with pytest.raises(RuntimeError, match="pgvector Python package is required"):
+        db_models.ensure_pgvector_available("staging")
+
+
+def test_project_response_normalizes_null_tech_stack() -> None:
+    """ProjectResponse normalizes database NULL tech_stack to an empty list."""
+    resp = ProjectResponse(
+        id=uuid.uuid4(),
+        slug="null-stack",
+        title="Null Stack",
+        tech_stack=None,
+        status="published",
+        updated_at=datetime.now(UTC),
+    )
+    assert resp.tech_stack == []

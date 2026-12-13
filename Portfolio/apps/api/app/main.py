@@ -16,10 +16,12 @@ for _p in [str(_api_dir), str(_root_dir)]:
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.v1.health import router as root_health_router
+from app.api.v1.router import api_v1_router
 from app.core.config import settings
 from app.core.logging import logger
-from app.api.v1.router import api_v1_router
-from app.api.v1.health import router as root_health_router
+from app.models.db_models import ensure_pgvector_available
 
 
 def create_application() -> FastAPI:
@@ -53,6 +55,7 @@ def create_application() -> FastAPI:
 
     @app.on_event("startup")
     async def startup_event() -> None:
+        ensure_pgvector_available(settings.ENVIRONMENT)
         logger.info(
             "Starting %s API in [%s] environment",
             settings.PROJECT_NAME,

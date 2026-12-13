@@ -2,10 +2,11 @@
 Pydantic v2 Schemas for API Requests, Responses, and Entities.
 """
 
-from datetime import datetime, date
-from typing import Optional, List, Dict, Any, Literal
+from datetime import date, datetime
+from typing import Any, Literal
 from uuid import UUID
-from pydantic import BaseModel, Field, ConfigDict
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 # Health Check Schema
@@ -19,9 +20,9 @@ class HealthResponse(BaseModel):
 # Skill Schemas
 class SkillBase(BaseModel):
     name: str
-    category: Optional[str] = None
-    proficiency: Optional[int] = Field(None, ge=1, le=5)
-    first_seen: Optional[date] = None
+    category: str | None = None
+    proficiency: int | None = Field(None, ge=1, le=5)
+    first_seen: date | None = None
 
 
 class SkillResponse(SkillBase):
@@ -33,32 +34,43 @@ class SkillResponse(SkillBase):
 class ProjectBase(BaseModel):
     slug: str
     title: str
-    short_description: Optional[str] = None
-    long_description: Optional[str] = None
+    short_description: str | None = None
+    long_description: str | None = None
     source: str = "github"
-    github_repo_url: Optional[str] = None
-    live_demo_url: Optional[str] = None
-    drive_fallback_url: Optional[str] = None
-    linkedin_post_url: Optional[str] = None
-    youtube_video_url: Optional[str] = None
-    cover_image_url: Optional[str] = None
-    tech_stack: List[str] = []
+    github_repo_url: str | None = None
+    live_demo_url: str | None = None
+    drive_fallback_url: str | None = None
+    linkedin_post_url: str | None = None
+    youtube_video_url: str | None = None
+    cover_image_url: str | None = None
+    tech_stack: list[str] = Field(default_factory=list)
     status: str = "draft"
+
+    @field_validator("tech_stack", mode="before")
+    @classmethod
+    def _normalize_tech_stack(cls, v: Any) -> list[str]:
+        if v is None:
+            return []
+        if isinstance(v, (list, tuple, set)):
+            return list(v)
+        return v
 
 
 class ProjectResponse(ProjectBase):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     updated_at: datetime
-    started_at: Optional[date] = None
+    started_at: date | None = None
 
 
 # Pending Changes & Approval Queue
 class PendingChangeBase(BaseModel):
     agent: str
     entity_type: str
-    entity_id: Optional[UUID] = None
-    diff: Dict[str, Any]
+    entity_id: UUID | None = None
+    proposal_key: str | None = None
+    source_version: str | None = None
+    diff: dict[str, Any]
     ai_rationale: str
 
 
@@ -70,13 +82,13 @@ class PendingChangeResponse(PendingChangeBase):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     created_at: datetime
-    reviewed_at: Optional[datetime] = None
-    decision: Optional[str] = None
+    reviewed_at: datetime | None = None
+    decision: str | None = None
 
 
 class ReviewChangeRequest(BaseModel):
     decision: Literal["approved", "rejected", "edited_then_approved"]
-    patch: Optional[Dict[str, Any]] = None
+    patch: dict[str, Any] | None = None
 
 
 # Connector Schemas
@@ -85,5 +97,24 @@ class ConnectorResponse(BaseModel):
     id: UUID
     platform: str
     enabled: bool
-    last_synced_at: Optional[datetime] = None
-    config: Optional[Dict[str, Any]] = None
+    last_synced_at: datetime | None = None
+    config: dict[str, Any] | None = None
+
+
+# Internal Polling Schemas
+class GitHubRepoPollResult(BaseModel):
+    repository: str
+    status: Literal["queued", "skipped_duplicate", "skipped_unchanged", "skipped_rejected", "failed"]
+    proposal_id: str | None = None
+    error: str | None = None
+
+
+class GitHubPollSummaryResponse(BaseModel):
+    status: Literal["success", "partial_failure", "failed", "skipped"]
+    message: str
+    repositories_attempted: int
+    repositories_succeeded: int
+    repositories_failed: int
+    proposals_queued: int
+    proposals_skipped_duplicate: int = 0
+    results: list[GitHubRepoPollResult] = Field(default_factory=list)

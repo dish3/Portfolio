@@ -8,16 +8,16 @@ This document details remediation procedures for production anomalies across Ver
 - **Symptom**: New commits or releases pushed to monitored repos do not generate cards in `/admin/pending`.
 - **Diagnostics**:
   1. Check GitHub App settings: Verify webhook delivery logs under **App Settings > Advanced**.
-  2. Verify FastAPI logs on Render for `POST /webhooks/github` 401/403 HMAC errors.
+  2. Verify FastAPI logs on Render for `POST /api/v1/webhooks/github` 401/403 HMAC errors.
   3. Ensure `GITHUB_WEBHOOK_SECRET` in Render environment matches the secret in GitHub.
 - **Remediation**:
   - If a webhook was dropped, trigger the scheduled fallback manually via:
-    `POST https://api.portfolio.os/internal/poll/github` with header `X-Internal-Secret: <INTERNAL_POLL_SECRET>`.
+    `POST https://api.portfolio.os/api/v1/internal/poll/github` with header `X-Internal-Secret: <INTERNAL_POLL_SECRET>`.
 
 ---
 
 ## 2. Platform Connector Starts Erroring (LeetCode)
-- **Symptom**: `POST /internal/poll/leetcode` returns 500 or fails to capture stats.
+- **Symptom**: `POST /api/v1/internal/poll/leetcode` returns 500 or fails to capture stats.
 - **Diagnostics**:
   1. LeetCode's public GraphQL schema is unofficial and may change field names.
   2. Inspect connector error logs in Render console.

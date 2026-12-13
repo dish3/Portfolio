@@ -4,8 +4,10 @@ Sourced from NOVA_01 §5 and NOVA_06 §15.
 """
 
 import logging
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List
+
 import httpx
+
 from app.core.config import settings
 from app.core.gemini_client import gemini_client
 

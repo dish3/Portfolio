@@ -2,18 +2,18 @@
 
 from app.models.db_models import (
     Base,
-    Skill,
-    Project,
-    ProjectSkill,
     Certificate,
-    TimelineEvent,
-    Update,
-    PendingChange,
-    ResumeVersion,
+    ChatMessage,
     Connector,
     LeetCodeSnapshot,
+    PendingChange,
+    Project,
+    ProjectSkill,
+    ResumeVersion,
+    Skill,
+    TimelineEvent,
+    Update,
     Visit,
-    ChatMessage,
 )
 
 __all__ = [

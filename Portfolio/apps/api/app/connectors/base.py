@@ -5,9 +5,9 @@ Sourced strictly from NOVA_01_System_Architecture.md §7.
 NOTE: Per specification, X / Twitter is permanently excluded from this system.
 """
 
-from typing import Protocol, List, Dict, Any, Optional
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any, Dict, List, Optional, Protocol
 
 
 @dataclass

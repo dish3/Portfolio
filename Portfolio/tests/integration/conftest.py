@@ -1,0 +1,272 @@
+"""
+Disposable PostgreSQL integration test fixtures.
+
+Strictly refuses any Supabase / production database URL and skips cleanly when
+no local or CI disposable PostgreSQL database is configured via TEST_POSTGRES_URL.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import AsyncIterator
+from pathlib import Path
+from urllib.parse import urlparse
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_API_DIR = _REPO_ROOT / "apps" / "api"
+for _p in (str(_API_DIR), str(_REPO_ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+
+def _normalize_disposable_pg_url(raw_url: str) -> str:
+    url = raw_url.strip()
+    if url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql+asyncpg://", 1)
+    elif url.startswith("postgresql://") and not url.startswith("postgresql+asyncpg://"):
+        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    return url
+
+
+def _assert_disposable_postgres_url(raw_url: str) -> str:
+    parsed = urlparse(raw_url)
+    host = (parsed.hostname or "").lower()
+    if "supabase" in host or "supabase.co" in raw_url.lower() or "supabase.com" in raw_url.lower():
+        raise RuntimeError(
+            "Refusing to run integration tests against a Supabase/production URL. "
+            "Set TEST_POSTGRES_URL to a disposable local or CI PostgreSQL database."
+        )
+    if host not in ("localhost", "127.0.0.1", "postgres", "db"):
+        raise RuntimeError(
+            f"Refusing to run destructive integration test setup against non-local host '{host}'."
+        )
+    return _normalize_disposable_pg_url(raw_url)
+
+
+@pytest_asyncio.fixture
+async def pg_engine() -> AsyncIterator[AsyncEngine]:
+    raw_url = os.environ.get("TEST_POSTGRES_URL", "").strip()
+    if not raw_url:
+        pytest.skip("TEST_POSTGRES_URL is not set; skipping real PostgreSQL integration tests.")
+
+    async_url = _assert_disposable_postgres_url(raw_url)
+    engine = create_async_engine(async_url, echo=False, pool_pre_ping=True)
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+    except (OSError, SQLAlchemyError) as exc:
+        await engine.dispose()
+        pytest.skip(f"Disposable PostgreSQL service unreachable ({type(exc).__name__}); skipping.")
+
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+async def _has_pgvector_extension(conn: AsyncConnection) -> bool:
+    result = await conn.execute(
+        text("SELECT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector')")
+    )
+    return bool(result.scalar())
+
+
+async def drop_integration_schema(conn: AsyncConnection) -> None:
+    """Drops disposable integration tables in reverse dependency order."""
+    for table_name in (
+        "project_skills",
+        "certificates",
+        "resume_versions",
+        "leetcode_snapshots",
+        "pending_changes",
+        "projects",
+        "skills",
+        "connectors",
+    ):
+        await conn.exec_driver_sql(f"drop table if exists {table_name} cascade;")
+
+
+async def create_pre_002_schema(conn: AsyncConnection) -> None:
+    """Creates clean pre-migration-002 tables with production PostgreSQL types."""
+    await conn.exec_driver_sql('create extension if not exists "pgcrypto";')
+    await conn.exec_driver_sql('create extension if not exists "uuid-ossp";')
+    has_vector = await _has_pgvector_extension(conn)
+    if has_vector:
+        await conn.exec_driver_sql("create extension if not exists vector;")
+    embedding_type = "vector(768)" if has_vector else "jsonb"
+
+    await drop_integration_schema(conn)
+
+    await conn.exec_driver_sql(
+        f"""
+        create table skills (
+          id uuid primary key default gen_random_uuid(),
+          name text unique not null,
+          category text,
+          proficiency smallint,
+          first_seen date,
+          embedding {embedding_type}
+        );
+        """
+    )
+    await conn.exec_driver_sql(
+        f"""
+        create table projects (
+          id uuid primary key default gen_random_uuid(),
+          slug text unique not null,
+          title text not null,
+          short_description text,
+          long_description text,
+          source text not null default 'github',
+          github_repo_url text,
+          live_demo_url text,
+          drive_fallback_url text,
+          linkedin_post_url text,
+          youtube_video_url text,
+          cover_image_url text,
+          tech_stack text[],
+          status text default 'draft',
+          started_at date,
+          updated_at timestamptz default now(),
+          embedding {embedding_type}
+        );
+        """
+    )
+    await conn.exec_driver_sql(
+        """
+        create table project_skills (
+          project_id uuid references projects(id) on delete cascade,
+          skill_id uuid references skills(id) on delete cascade,
+          primary key (project_id, skill_id)
+        );
+        """
+    )
+    await conn.exec_driver_sql(
+        """
+        create table certificates (
+          id uuid primary key default gen_random_uuid(),
+          title text not null,
+          issuer text,
+          issue_date date,
+          credential_url text,
+          source_post_url text,
+          related_skill_ids uuid[],
+          status text default 'draft'
+        );
+        """
+    )
+    await conn.exec_driver_sql(
+        """
+        create table pending_changes (
+          id uuid primary key default gen_random_uuid(),
+          agent text not null,
+          entity_type text not null,
+          entity_id uuid,
+          diff jsonb not null,
+          ai_rationale text not null,
+          created_at timestamptz default now(),
+          reviewed_at timestamptz,
+          decision text
+        );
+        """
+    )
+    await conn.exec_driver_sql(
+        """
+        create table resume_versions (
+          id uuid primary key default gen_random_uuid(),
+          role_target text not null,
+          content_json jsonb not null,
+          pdf_url text,
+          generated_at timestamptz default now(),
+          is_current boolean default false
+        );
+        """
+    )
+    await conn.exec_driver_sql(
+        """
+        create table connectors (
+          id uuid primary key default gen_random_uuid(),
+          platform text unique not null,
+          enabled boolean default false,
+          last_synced_at timestamptz,
+          config jsonb
+        );
+        """
+    )
+    await conn.exec_driver_sql(
+        """
+        create table leetcode_snapshots (
+          id uuid primary key default gen_random_uuid(),
+          captured_at timestamptz default now(),
+          total_solved int,
+          easy int,
+          medium int,
+          hard int,
+          contest_rating numeric,
+          raw jsonb
+        );
+        """
+    )
+    await conn.exec_driver_sql(
+        "create index if not exists idx_projects_status on projects (status);"
+    )
+    await conn.exec_driver_sql(
+        "create index if not exists idx_pending_changes_decision on pending_changes (decision);"
+    )
+    await conn.exec_driver_sql(
+        "create index if not exists idx_pending_changes_created_at on pending_changes (created_at desc);"
+    )
+
+
+async def apply_migration_002(conn: AsyncConnection, *, run_twice: bool = True) -> None:
+    """
+    Executes database/migrations/002_pending_changes_dedup.sql via raw driver SQL
+    so PostgreSQL regex syntax like (?:www\\.) is never parsed as SQLAlchemy :bind params.
+    """
+    migration_002_path = _REPO_ROOT / "database" / "migrations" / "002_pending_changes_dedup.sql"
+    migration_sql = migration_002_path.read_text(encoding="utf-8")
+    iterations = 2 if run_twice else 1
+    for _ in range(iterations):
+        for statement in [s.strip() for s in migration_sql.split(";") if s.strip()]:
+            await conn.exec_driver_sql(statement)
+
+
+@pytest_asyncio.fixture
+async def has_pgvector_extension(pg_engine: AsyncEngine) -> bool:
+    """Reports whether the connected PostgreSQL server provides the pgvector extension."""
+    async with pg_engine.connect() as conn:
+        return await _has_pgvector_extension(conn)
+
+
+@pytest_asyncio.fixture
+async def pg_session_factory(pg_engine: AsyncEngine) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """Creates isolated tables for the integration test run and applies migration 002."""
+    async with pg_engine.begin() as conn:
+        await create_pre_002_schema(conn)
+        await apply_migration_002(conn, run_twice=True)
+
+    factory = async_sessionmaker(
+        bind=pg_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+        autocommit=False,
+        autoflush=False,
+    )
+    try:
+        yield factory
+    finally:
+        async with pg_engine.begin() as conn:
+            await drop_integration_schema(conn)

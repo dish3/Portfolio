@@ -4,22 +4,26 @@ Sourced strictly from NOVA_02_Database_Design.md.
 """
 
 import uuid
-from datetime import datetime, date
-from typing import List, Optional, Any
+from datetime import date, datetime
+from typing import Any, List, Optional
+
 from sqlalchemy import (
-    String,
-    Text,
-    SmallInteger,
-    Integer,
-    Numeric,
+    JSON,
     Boolean,
     Date,
     DateTime,
     ForeignKey,
-    JSON,
+    Index,
+    Integer,
+    Numeric,
+    SmallInteger,
+    String,
+    Text,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB, ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 try:
@@ -27,6 +31,19 @@ try:
     HAS_PGVECTOR = True
 except ImportError:
     HAS_PGVECTOR = False
+
+
+def ensure_pgvector_available(environment: str) -> None:
+    """Fail fast in non-development environments if pgvector is unavailable."""
+    if HAS_PGVECTOR:
+        return
+    normalized_env = (environment or "").strip().lower()
+    if normalized_env in {"development", "dev", "local", "test", "testing"}:
+        return
+    raise RuntimeError(
+        "pgvector Python package is required in non-development environments "
+        "to prevent silent JSON fallback for vector(768) columns."
+    )
 
 
 class Base(DeclarativeBase):
@@ -73,7 +90,9 @@ class Project(Base):
     cover_image_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     
     # Denormalized for fast filtering
-    tech_stack = mapped_column(JSON, nullable=True, default=list)
+    tech_stack: Mapped[Optional[list[str]]] = mapped_column(
+        ARRAY(Text), nullable=True, default=list
+    )
     status: Mapped[str] = mapped_column(String, default="draft")
     started_at: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
@@ -115,7 +134,9 @@ class Certificate(Base):
     issue_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     credential_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     source_post_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    related_skill_ids = mapped_column(JSON, nullable=True, default=list)
+    related_skill_ids: Mapped[Optional[list[uuid.UUID]]] = mapped_column(
+        ARRAY(PG_UUID(as_uuid=True)), nullable=True, default=list
+    )
     status: Mapped[str] = mapped_column(String, default="draft")
 
 
@@ -154,6 +175,20 @@ class Update(Base):
 
 class PendingChange(Base):
     __tablename__ = "pending_changes"
+    __table_args__ = (
+        Index(
+            "idx_pending_changes_proposal_lookup",
+            "proposal_key",
+            "source_version",
+            "decision",
+        ),
+        Index(
+            "uq_pending_changes_open_proposal_key",
+            "proposal_key",
+            unique=True,
+            postgresql_where=text("decision IS NULL AND proposal_key IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
@@ -161,7 +196,9 @@ class PendingChange(Base):
     agent: Mapped[str] = mapped_column(String, nullable=False)
     entity_type: Mapped[str] = mapped_column(String, nullable=False)
     entity_id: Mapped[Optional[uuid.UUID]] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
-    diff: Mapped[Any] = mapped_column(JSON, nullable=False)
+    proposal_key: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    source_version: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    diff: Mapped[Any] = mapped_column(JSONB, nullable=False)
     ai_rationale: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
     reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -175,7 +212,7 @@ class ResumeVersion(Base):
         PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     role_target: Mapped[str] = mapped_column(String, nullable=False)
-    content_json: Mapped[Any] = mapped_column(JSON, nullable=False)
+    content_json: Mapped[Any] = mapped_column(JSONB, nullable=False)
     pdf_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
     is_current: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -190,7 +227,7 @@ class Connector(Base):
     platform: Mapped[str] = mapped_column(String, unique=True, nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     last_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    config: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    config: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
 
 
 class LeetCodeSnapshot(Base):
@@ -204,8 +241,10 @@ class LeetCodeSnapshot(Base):
     easy: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     medium: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     hard: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    contest_rating: Mapped[Optional[float]] = mapped_column(Numeric(6, 2), nullable=True)
-    raw: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    contest_rating: Mapped[Optional[float]] = mapped_column(
+        Numeric(asdecimal=False), nullable=True
+    )
+    raw: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
 
 
 class Visit(Base):

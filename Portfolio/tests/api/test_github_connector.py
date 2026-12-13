@@ -3,10 +3,11 @@ Test Suite for GitHub Connector and Webhook HMAC Verification.
 Sourced from NOVA_07_Automation_Integration_Prompt.md §1 & §9.
 """
 
-import hmac
 import hashlib
-from apps.api.app.connectors.github import verify_github_signature, GitHubConnector
+import hmac
+
 from apps.api.app.connectors.base import RawItem
+from apps.api.app.connectors.github import GitHubConnector, verify_github_signature
 
 
 def test_github_webhook_hmac_valid_signature() -> None:

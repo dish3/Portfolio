@@ -1,13 +1,13 @@
 """Schemas module."""
 
 from app.schemas.models import (
+    ConnectorResponse,
     HealthResponse,
-    SkillResponse,
-    ProjectResponse,
     PendingChangeCreate,
     PendingChangeResponse,
+    ProjectResponse,
     ReviewChangeRequest,
-    ConnectorResponse,
+    SkillResponse,
 )
 
 __all__ = [

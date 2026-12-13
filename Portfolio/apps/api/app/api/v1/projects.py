@@ -5,12 +5,14 @@ Sourced from NOVA_05 §9 and NOVA_06 §16.
 """
 
 from typing import List, Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
 from app.models.db_models import Project
 from app.schemas.models import ProjectResponse
-from app.core.database import get_db
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
 

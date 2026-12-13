@@ -1,5 +1,5 @@
 """Connectors module."""
 
-from app.connectors.base import Connector, RawItem, DraftChange
+from app.connectors.base import Connector, DraftChange, RawItem
 
 __all__ = ["Connector", "RawItem", "DraftChange"]

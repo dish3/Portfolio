@@ -4,12 +4,19 @@ Sourced strictly from NOVA_04_AI_Agents_Specification.md §1 and NOVA_06 §13.
 """
 
 import logging
-from typing import Dict, Any, Optional
+from typing import Any
+
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.config import settings
 from app.core.gemini_client import gemini_client
 from app.schemas.models import PendingChangeCreate
 from app.services.approval import ApprovalService
+from app.services.github_identity import (
+    compute_github_proposal_key,
+    compute_github_source_version,
+    slugify_repo_name,
+)
 
 logger = logging.getLogger("nova.agents.github")
 
@@ -30,10 +37,10 @@ Output strictly as a valid JSON object matching:
 class GitHubAgent:
     @staticmethod
     async def process_repository(
-        repo_payload: Dict[str, Any],
-        db: Optional[AsyncSession] = None,
-        existing_project_id: Optional[str] = None
-    ) -> Dict[str, Any]:
+        repo_payload: dict[str, Any],
+        db: AsyncSession | None = None,
+        existing_project_id: str | None = None
+    ) -> dict[str, Any]:
         repo_name = repo_payload.get("name", "Unknown Repo")
         logger.info("GitHub Agent analyzing repository: %s", repo_name)
 
@@ -63,7 +70,9 @@ Recent Commits:
         )
 
         title = analysis.get("title") or repo_name.replace("-", " ").title()
-        slug = repo_name.lower().replace(" ", "-").replace("_", "-")
+        slug = slugify_repo_name(repo_name)
+        proposal_key = compute_github_proposal_key(repo_payload)
+        source_version = compute_github_source_version(repo_payload)
 
         diff = {
             "slug": slug,
@@ -82,6 +91,8 @@ Recent Commits:
             agent="github_agent",
             entity_type="project",
             entity_id=existing_project_id,
+            proposal_key=proposal_key,
+            source_version=source_version,
             diff=diff,
             ai_rationale=ai_rationale,
         )

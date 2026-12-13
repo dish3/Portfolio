@@ -3,16 +3,41 @@ NOVA Backend Configuration Management.
 Built with Pydantic Settings v2.
 """
 
-from typing import List, Union
-from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
-
-
+import json
+import re
 from pathlib import Path
+from typing import Any
+
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _current_file = Path(__file__).resolve()
 _root_env = _current_file.parents[4] / ".env"
 _api_env = _current_file.parents[2] / ".env"
+
+_PLACEHOLDER_INTERNAL_SECRETS = frozenset({
+    "",
+    "development_internal_secret_key",
+    "generate_a_secure_random_string_here_32_chars_min",
+    "not_configured",
+    "changeme",
+    "change_me",
+    "secret",
+    "placeholder",
+})
+_PLACEHOLDER_SECRET_PREFIXES = ("your_", "generate_", "replace_", "placeholder")
+_GITHUB_REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def is_placeholder_internal_secret(value: str | None) -> bool:
+    """Returns True if an internal scheduler secret is empty or a known placeholder."""
+    normalized = (value or "").strip()
+    if not normalized:
+        return True
+    lowered = normalized.lower()
+    if lowered in _PLACEHOLDER_INTERNAL_SECRETS:
+        return True
+    return lowered.startswith(_PLACEHOLDER_SECRET_PREFIXES)
 
 
 class Settings(BaseSettings):
@@ -34,7 +59,12 @@ class Settings(BaseSettings):
 
     # GitHub sources monitored by webhook fallback polling
     GITHUB_USERNAME: str = "dish3"
-    GITHUB_REPOSITORIES: List[str] = ["dish3/ai-portfolio-os"]
+    GITHUB_TOKEN: str = ""
+    GITHUB_WEBHOOK_SECRET: str = ""
+    GITHUB_APP_ID: str = ""
+    GITHUB_APP_PRIVATE_KEY: str = ""
+    GITHUB_INSTALLATION_ID: str = ""
+    GITHUB_REPOSITORIES: list[str] = Field(default_factory=list)
 
     # Supabase Secrets
     SUPABASE_URL: str = ""
@@ -48,7 +78,9 @@ class Settings(BaseSettings):
     EMBEDDING_DIMENSION: int = 768
 
     # Authentication & Security
-    INTERNAL_POLL_SECRET: str = "development_internal_secret_key"
+    # In ENVIRONMENT=development, INTERNAL_POLL_SECRET may remain unset (internal poll routes fail closed with 403)
+    # or be set explicitly in a local .env. Non-development environments require a non-placeholder secret.
+    INTERNAL_POLL_SECRET: str = ""
     ADMIN_API_KEY: str = "development_admin_api_key"
     JWT_SECRET: str = "development_jwt_secret_key_32_characters_minimum"
     JWT_ALGORITHM: str = "HS256"
@@ -57,7 +89,7 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:3000"
 
     # CORS
-    CORS_ORIGINS: Union[List[str], str] = [
+    CORS_ORIGINS: list[str] | str = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "https://*.vercel.app"
@@ -65,17 +97,81 @@ class Settings(BaseSettings):
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
-    def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
+    def assemble_cors_origins(cls, v: str | list[str]) -> list[str]:
         if isinstance(v, str) and not v.startswith("["):
             return [i.strip() for i in v.split(",") if i.strip()]
         return v
 
     @field_validator("GITHUB_REPOSITORIES", mode="before")
     @classmethod
-    def assemble_github_repositories(cls, v: Union[str, List[str]]) -> List[str]:
+    def assemble_github_repositories(cls, v: Any) -> list[str]:
+        if v is None or v == "":
+            return []
         if isinstance(v, str):
-            return [repo.strip() for repo in v.split(",") if repo.strip()]
-        return v
+            stripped = v.strip()
+            if not stripped:
+                return []
+            if stripped.startswith("["):
+                try:
+                    parsed = json.loads(stripped)
+                except json.JSONDecodeError as exc:
+                    raise ValueError("GITHUB_REPOSITORIES JSON string must be a valid list.") from exc
+                if not isinstance(parsed, list):
+                    raise ValueError("GITHUB_REPOSITORIES JSON value must be a list.")
+                raw_items = parsed
+            else:
+                raw_items = stripped.split(",")
+        elif isinstance(v, (list, tuple, set)):
+            raw_items = list(v)
+        else:
+            raise ValueError("GITHUB_REPOSITORIES must be a list or comma-separated string of 'owner/repo' entries.")
+
+        repos: list[str] = []
+        seen = set()
+        for item in raw_items:
+            if not isinstance(item, str):
+                raise ValueError("Each GITHUB_REPOSITORIES entry must be a string in 'owner/repo' format.")
+            repo = item.strip()
+            if not repo:
+                continue
+            if not _GITHUB_REPO_PATTERN.match(repo):
+                raise ValueError(f"Invalid GitHub repository format '{repo}'; expected 'owner/repo'.")
+            if repo not in seen:
+                seen.add(repo)
+                repos.append(repo)
+        return repos
+
+    @model_validator(mode="after")
+    def validate_internal_poll_secret(self) -> "Settings":
+        env = (self.ENVIRONMENT or "").strip().lower()
+        secret = (self.INTERNAL_POLL_SECRET or "").strip()
+
+        if env == "development":
+            return self
+
+        if is_placeholder_internal_secret(secret) or (env != "test" and secret.lower() == "test_poll_secret"):
+            raise ValueError(
+                "INTERNAL_POLL_SECRET must be set to a secure non-placeholder value in non-development environments."
+            )
+        return self
+
+    @field_validator("GITHUB_APP_PRIVATE_KEY", mode="before")
+    @classmethod
+    def assemble_private_key(cls, v: Any) -> str:
+        if not v or not isinstance(v, str):
+            return ""
+        val = v.strip()
+        if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
+            val = val[1:-1].strip()
+        val = val.replace("\\n", "\n")
+        return val
+
+    @field_validator("GITHUB_APP_ID", "GITHUB_INSTALLATION_ID", mode="before")
+    @classmethod
+    def assemble_github_id(cls, v: Any) -> str:
+        if v is None:
+            return ""
+        return str(v).strip()
 
 
 settings = Settings()

@@ -16,11 +16,35 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event.schedule == '0 */6 * * *' || github.event_name == 'workflow_dispatch'
     steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
       - name: Trigger GitHub Poll Endpoint
+        env:
+          BACKEND_API_URL: ${{ secrets.BACKEND_API_URL }}
+          INTERNAL_POLL_SECRET: ${{ secrets.INTERNAL_POLL_SECRET }}
         run: |
-          curl -s -X POST "${{ secrets.BACKEND_API_URL }}/api/v1/internal/poll/github" \
-            -H "X-Internal-Secret: ${{ secrets.INTERNAL_POLL_SECRET }}" \
-            -H "Content-Type: application/json" || echo "Poll endpoint triggered"
+          if [ -z "$BACKEND_API_URL" ] || [ -z "$INTERNAL_POLL_SECRET" ]; then
+            echo "::error::Missing required BACKEND_API_URL or INTERNAL_POLL_SECRET secret." >&2
+            exit 1
+          fi
+          body_file=$(mktemp)
+          trap 'rm -f "$body_file"' EXIT
+          set +e
+          http_code=$(curl -sS -o "$body_file" -w "%{http_code}" \
+            --connect-timeout 30 --max-time 120 \
+            -X POST "${BACKEND_API_URL%/}/api/v1/internal/poll/github" \
+            -H "X-Internal-Secret: $INTERNAL_POLL_SECRET" \
+            -H "Content-Type: application/json")
+          curl_rc=$?
+          set -e
+          if [ "$curl_rc" -ne 0 ]; then
+            echo "::error::GitHub poll HTTP request failed (curl exit code: $curl_rc)." >&2
+            exit 1
+          fi
+          python3 .github/scripts/evaluate_poll_response.py \
+            --http-status "$http_code" \
+            --body-file "$body_file"
 
   poll-leetcode:
     name: LeetCode Stats Poll
@@ -28,10 +52,18 @@ jobs:
     if: github.event.schedule == '0 */12 * * *' || github.event_name == 'workflow_dispatch'
     steps:
       - name: Trigger LeetCode Poll Endpoint
+        env:
+          BACKEND_API_URL: ${{ secrets.BACKEND_API_URL }}
+          INTERNAL_POLL_SECRET: ${{ secrets.INTERNAL_POLL_SECRET }}
         run: |
-          curl -s -X POST "${{ secrets.BACKEND_API_URL }}/api/v1/internal/poll/leetcode" \
-            -H "X-Internal-Secret: ${{ secrets.INTERNAL_POLL_SECRET }}" \
-            -H "Content-Type: application/json" || echo "Poll endpoint triggered"
+          if [ -z "$BACKEND_API_URL" ] || [ -z "$INTERNAL_POLL_SECRET" ]; then
+            echo "Missing required BACKEND_API_URL or INTERNAL_POLL_SECRET secret." >&2
+            exit 1
+          fi
+          curl -sS --fail-with-body --connect-timeout 30 --max-time 120 \
+            -X POST "${BACKEND_API_URL%/}/api/v1/internal/poll/leetcode" \
+            -H "X-Internal-Secret: $INTERNAL_POLL_SECRET" \
+            -H "Content-Type: application/json"
 
   keep-alive-db:
     name: Supabase Keep-Alive Ping
@@ -39,5 +71,12 @@ jobs:
     if: github.event.schedule == '0 0 */3 * *' || github.event_name == 'workflow_dispatch'
     steps:
       - name: Ping Backend Health
+        env:
+          BACKEND_API_URL: ${{ secrets.BACKEND_API_URL }}
         run: |
-          curl -s "${{ secrets.BACKEND_API_URL }}/health" || echo "Health check ping complete"
+          if [ -z "$BACKEND_API_URL" ]; then
+            echo "Missing required BACKEND_API_URL secret." >&2
+            exit 1
+          fi
+          curl -sS --fail-with-body --connect-timeout 30 --max-time 120 \
+            "${BACKEND_API_URL%/}/health"
