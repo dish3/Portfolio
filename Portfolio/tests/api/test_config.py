@@ -132,9 +132,9 @@ def test_create_application_and_get_engine_fail_closed_in_production(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Task 3: App factory and DB engine reject misconfigured production / missing pgvector."""
-    from apps.api.app import main as main_mod
-    from apps.api.app.core import database as db_mod
-    from apps.api.app.models import db_models
+    from app import main as main_mod
+    from app.core import database as db_mod
+    from app.models import db_models
 
     # Missing production config fails closed even without ASGI startup lifespan
     monkeypatch.setattr(main_mod.settings, "ENVIRONMENT", "production")
@@ -149,6 +149,8 @@ def test_create_application_and_get_engine_fail_closed_in_production(
     monkeypatch.setenv("ADMIN_API_KEY", secrets.token_hex(16))
     monkeypatch.setenv("JWT_SECRET", secrets.token_hex(24))
     monkeypatch.setenv("REVALIDATION_SECRET", secrets.token_hex(16))
+    monkeypatch.setattr(db_mod, "_engine", None)
+    monkeypatch.setattr(db_mod, "_last_url", None)
     monkeypatch.setattr(db_models, "HAS_PGVECTOR", False)
     with pytest.raises(RuntimeError, match="pgvector Python package is required"):
         db_mod.get_engine()
