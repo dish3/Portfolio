@@ -58,9 +58,13 @@ def _assert_disposable_postgres_url(raw_url: str) -> str:
 
 @pytest_asyncio.fixture
 async def pg_engine() -> AsyncIterator[AsyncEngine]:
+    require_pg = os.environ.get("NOVA_REQUIRE_POSTGRES_INTEGRATION", "").strip() == "1"
     raw_url = os.environ.get("TEST_POSTGRES_URL", "").strip()
     if not raw_url:
-        pytest.skip("TEST_POSTGRES_URL is not set; skipping real PostgreSQL integration tests.")
+        msg = "TEST_POSTGRES_URL is not set; cannot run PostgreSQL integration tests."
+        if require_pg:
+            pytest.fail(msg)
+        pytest.skip(msg)
 
     async_url = _assert_disposable_postgres_url(raw_url)
     engine = create_async_engine(async_url, echo=False, pool_pre_ping=True)
@@ -69,7 +73,10 @@ async def pg_engine() -> AsyncIterator[AsyncEngine]:
             await conn.execute(text("SELECT 1"))
     except (OSError, SQLAlchemyError) as exc:
         await engine.dispose()
-        pytest.skip(f"Disposable PostgreSQL service unreachable ({type(exc).__name__}); skipping.")
+        msg = f"Disposable PostgreSQL service unreachable ({type(exc).__name__})."
+        if require_pg:
+            pytest.fail(msg)
+        pytest.skip(f"{msg} Skipping.")
 
     try:
         yield engine
@@ -290,6 +297,13 @@ async def create_pre_002_schema(conn: AsyncConnection) -> None:
     await conn.exec_driver_sql(
         "create index if not exists idx_updates_published_at on updates (published_at desc);"
     )
+    if has_vector:
+        await conn.exec_driver_sql(
+            "create index if not exists idx_projects_embedding on projects using ivfflat (embedding vector_cosine_ops) with (lists = 10);"
+        )
+        await conn.exec_driver_sql(
+            "create index if not exists idx_skills_embedding on skills using ivfflat (embedding vector_cosine_ops) with (lists = 10);"
+        )
 
 
 async def apply_migration_002(conn: AsyncConnection, *, run_twice: bool = True) -> None:

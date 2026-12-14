@@ -3,7 +3,6 @@ Test Suite for Connector Protocol and Platform Exclusions.
 Sourced from NOVA_01 §7 and NOVA_07 §4.
 """
 
-from typing import List
 
 from apps.api.app.connectors.base import Connector, DraftChange, RawItem
 
@@ -12,7 +11,7 @@ class DummyConnector:
     """Mock implementation satisfying Connector protocol."""
     name: str = "mock_source"
 
-    def fetch(self) -> List[RawItem]:
+    def fetch(self) -> list[RawItem]:
         return [
             RawItem(
                 external_id="123",

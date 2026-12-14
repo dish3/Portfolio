@@ -414,3 +414,62 @@ def test_webhook_hmac_signature_verification_endpoint(
     )
     assert res_good.status_code == 200
     assert res_good.json()["status"] == "queued_for_approval"
+
+
+def test_webhook_missing_secret_fails_closed_in_production(
+    client: TestClient,
+    isolated_webhook_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Phase 4: Production webhooks reject requests when GITHUB_WEBHOOK_SECRET is missing or placeholder."""
+    payload = {
+        "ref": "refs/heads/main",
+        "after": "abc123def4567890abc123def4567890abc123de",
+        "repository": {
+            "name": "unauth-repo",
+            "full_name": "disha/unauth-repo",
+            "default_branch": "main",
+        },
+        "commits": [],
+    }
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    for bad_secret in ("", "NOT_CONFIGURED"):
+        monkeypatch.setattr(settings, "GITHUB_WEBHOOK_SECRET", bad_secret)
+        res = client.post(
+            "/api/v1/webhooks/github",
+            json=payload,
+            headers={"X-GitHub-Event": "push"},
+        )
+        assert res.status_code == 403
+    assert isolated_webhook_env["session"].pending == {}
+
+
+def test_webhook_hmac_enforced_even_in_test_environment_and_rejects_lookalike_hosts(
+    client: TestClient,
+    isolated_webhook_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Configured GITHUB_WEBHOOK_SECRET is enforced in test env, and lookalike github.com hosts are rejected."""
+    from app.services.github_identity import compute_github_proposal_key, extract_owner_repo_from_payload
+
+    assert extract_owner_repo_from_payload({"html_url": "https://evil-github.com/octo/repo"}) is None
+    assert compute_github_proposal_key({"html_url": "https://evil-github.com/octo/repo"}) == "url:https://evil-github.com/octo/repo"
+
+    monkeypatch.setattr(settings, "ENVIRONMENT", "test")
+    payload = {
+        "ref": "refs/heads/main",
+        "after": "abc123def4567890abc123def4567890abc123de",
+        "repository": {
+            "name": "test-env-hmac",
+            "full_name": "disha/test-env-hmac",
+            "default_branch": "main",
+        },
+        "commits": [],
+    }
+    res = client.post(
+        "/api/v1/webhooks/github",
+        json=payload,
+        headers={"X-GitHub-Event": "push"},
+    )
+    assert res.status_code == 401
+    assert isolated_webhook_env["session"].pending == {}

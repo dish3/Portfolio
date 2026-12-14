@@ -3,8 +3,10 @@ Test Suite for Database Models & Schema Structure.
 Sourced from NOVA_02_Database_Design.md.
 """
 
+import re
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from sqlalchemy import Numeric
@@ -20,6 +22,8 @@ from apps.api.app.models.db_models import (
     PendingChange,
     Project,
     ResumeVersion,
+    TimelineEvent,
+    Update,
 )
 from apps.api.app.schemas.models import ProjectResponse
 
@@ -97,6 +101,11 @@ def test_pending_changes_index_metadata() -> None:
         "decision",
         "source_version",
     ]
+    assert "idx_pending_changes_decision" in indexes_by_name
+    assert "idx_pending_changes_created_at" in indexes_by_name
+    assert "idx_projects_status" in {idx.name for idx in Project.__table__.indexes}
+    assert "idx_timeline_events_date" in {idx.name for idx in TimelineEvent.__table__.indexes}
+    assert "idx_updates_published_at" in {idx.name for idx in Update.__table__.indexes}
 
 
 def test_orm_postgres_column_types() -> None:
@@ -145,3 +154,36 @@ def test_project_response_normalizes_null_tech_stack() -> None:
         updated_at=datetime.now(UTC),
     )
     assert resp.tech_stack == []
+
+
+def test_sql_migrations_match_orm_tables_and_columns() -> None:
+    """Phase 3: Verifies 001_initial_schema.sql + 002_pending_changes_dedup.sql match ORM table/column names."""
+    repo_root = Path(__file__).resolve().parents[2]
+    sql_001 = (repo_root / "database" / "migrations" / "001_initial_schema.sql").read_text(encoding="utf-8")
+    sql_002 = (repo_root / "database" / "migrations" / "002_pending_changes_dedup.sql").read_text(encoding="utf-8")
+
+    table_blocks = re.findall(
+        r"create table if not exists\s+([a-z_]+)\s*\((.*?)\n\);",
+        sql_001,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    sql_columns: dict[str, set[str]] = {}
+    for table_name, body in table_blocks:
+        cols: set[str] = set()
+        for raw_line in body.splitlines():
+            line = raw_line.split("--", 1)[0].strip().rstrip(",")
+            if not line or line.lower().startswith(("primary key", "foreign key", "unique", "constraint", "check")):
+                continue
+            col_name = line.split()[0].lower()
+            cols.add(col_name)
+        sql_columns[table_name.lower()] = cols
+
+    # Migration 002 adds proposal_key and source_version to pending_changes
+    assert "add column if not exists proposal_key text" in sql_002.lower()
+    assert "add column if not exists source_version text" in sql_002.lower()
+    sql_columns["pending_changes"].update({"proposal_key", "source_version"})
+
+    assert set(sql_columns.keys()) == set(Base.metadata.tables.keys())
+    for table_name, table in Base.metadata.tables.items():
+        orm_cols = {c.name.lower() for c in table.columns}
+        assert orm_cols == sql_columns[table_name], f"Column mismatch in {table_name}: ORM={orm_cols} vs SQL={sql_columns[table_name]}"

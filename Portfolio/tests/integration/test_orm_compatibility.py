@@ -8,6 +8,7 @@ unbounded Numeric(asdecimal=False) round-trips, and isolated pgvector checks.
 
 from __future__ import annotations
 
+import os
 import uuid
 from datetime import UTC, date, datetime
 from unittest.mock import AsyncMock
@@ -473,21 +474,77 @@ async def test_pgvector_round_trip_when_server_extension_installed(
     pg_session_factory: async_sessionmaker[AsyncSession],
     has_pgvector_extension: bool,
 ) -> None:
-    """Isolated pgvector integration check; skips cleanly if vector extension is absent on PostgreSQL."""
+    """Isolated pgvector integration check; fails when NOVA_REQUIRE_PGVECTOR=1 and extension is absent."""
     if not has_pgvector_extension:
-        pytest.skip("PostgreSQL server does not have pgvector extension installed.")
+        msg = "PostgreSQL server does not have pgvector extension installed."
+        if os.environ.get("NOVA_REQUIRE_PGVECTOR", "").strip() == "1":
+            pytest.fail(msg)
+        pytest.skip(msg)
 
     vector_vals = [0.001 * ((i % 10) + 1) for i in range(768)]
     async with pg_session_factory() as db:
+        ext_installed = (
+            await db.execute(
+                text("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')")
+            )
+        ).scalar_one()
+        assert ext_installed is True
+
         skill = Skill(name="VectorSearch", category="concept", proficiency=5, embedding=vector_vals)
-        db.add(skill)
+        project = Project(
+            slug="pgvector-project",
+            title="PgVector Project",
+            source="github",
+            tech_stack=["pgvector"],
+            embedding=vector_vals,
+        )
+        db.add_all([skill, project])
         await db.commit()
-        skill_id = skill.id
+        skill_id, project_id = skill.id, project.id
 
     async with pg_session_factory() as db:
-        got = await db.get(Skill, skill_id)
-        assert got is not None
-        assert len(got.embedding) == 768
+        got_skill = await db.get(Skill, skill_id)
+        got_project = await db.get(Project, project_id)
+        assert got_skill is not None
+        assert len(got_skill.embedding) == 768
+        assert list(got_skill.embedding) == pytest.approx(vector_vals, abs=1e-6)
+
+        assert got_project is not None
+        assert len(got_project.embedding) == 768
+        assert list(got_project.embedding) == pytest.approx(vector_vals, abs=1e-6)
+
+        index_names = (
+            await db.execute(
+                text(
+                    "SELECT indexname, indexdef FROM pg_indexes "
+                    "WHERE indexname IN ('idx_projects_embedding', 'idx_skills_embedding')"
+                )
+            )
+        ).fetchall()
+        index_map = {row[0]: row[1] for row in index_names}
+        assert "idx_projects_embedding" in index_map
+        assert "idx_skills_embedding" in index_map
+        assert "ivfflat" in index_map["idx_projects_embedding"].lower()
+        assert "ivfflat" in index_map["idx_skills_embedding"].lower()
+
+        col_type = (
+            await db.execute(
+                text(
+                    "SELECT format_type(a.atttypid, a.atttypmod) "
+                    "FROM pg_attribute a "
+                    "WHERE a.attrelid = 'projects'::regclass AND a.attname = 'embedding'"
+                )
+            )
+        ).scalar_one()
+        assert col_type == "vector(768)"
+
+        distance = (
+            await db.execute(
+                text("SELECT embedding <=> embedding FROM projects WHERE id = :pid"),
+                {"pid": project_id},
+            )
+        ).scalar_one()
+        assert distance == pytest.approx(0.0, abs=1e-6)
 
 
 @pytest.mark.asyncio

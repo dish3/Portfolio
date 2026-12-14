@@ -86,12 +86,17 @@ def test_empty_environment_rejected() -> None:
 def test_production_validation_rejects_silent_default_in_hosted_runtime(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Task 3: Production/hosted runtimes fail closed if ENVIRONMENT silently defaults to development."""
+    """Task 3: Production/hosted runtimes fail closed if ENVIRONMENT silently defaults to development or test."""
     monkeypatch.setenv("RENDER", "true")
     monkeypatch.delenv("ENVIRONMENT", raising=False)
     cfg = Settings(_env_file=None)
     with pytest.raises(RuntimeError, match="Hosted production runtime detected"):
         validate_production_configuration(cfg)
+
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    test_cfg = Settings(_env_file=None, INTERNAL_POLL_SECRET="test_poll_secret")
+    with pytest.raises(RuntimeError, match="Hosted production runtime detected"):
+        validate_production_configuration(test_cfg)
 
 
 def test_production_validation_rejects_missing_or_placeholder_secrets_without_leaking_values() -> None:

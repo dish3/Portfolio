@@ -3,6 +3,7 @@ GitHub Webhook Ingestion Router.
 Sourced from NOVA_01 §2 and NOVA_07 §1.
 """
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
@@ -38,7 +39,7 @@ router = APIRouter(prefix="/webhooks", tags=["Webhooks"])
 @router.post("/github")
 async def handle_github_webhook(
     request: Request,
-    x_hub_signature_256: str = Header(None, alias="X-Hub-Signature-256"),
+    x_hub_signature_256: str | None = Header(None, alias="X-Hub-Signature-256"),
     x_github_event: str = Header("push", alias="X-GitHub-Event"),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
@@ -67,7 +68,7 @@ async def handle_github_webhook(
 
     try:
         payload = await request.json()
-    except Exception as e:
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as e:
         raise HTTPException(status_code=400, detail="Invalid JSON payload") from e
 
     repo_data = payload.get("repository", {})

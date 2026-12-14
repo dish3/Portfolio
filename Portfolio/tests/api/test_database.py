@@ -57,3 +57,22 @@ def test_ensure_pgvector_available_rejects_empty_env(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(db_models, "HAS_PGVECTOR", False)
     with pytest.raises(RuntimeError, match="pgvector Python package is required"):
         db_models.ensure_pgvector_available("")
+
+
+def test_integration_fixture_refuses_silent_skip_when_required(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Phase 2: Integration fixture helper fails closed instead of skipping when required by CI."""
+    import asyncio
+
+    from tests.integration import conftest as integration_conftest
+
+    monkeypatch.setenv("NOVA_REQUIRE_POSTGRES_INTEGRATION", "1")
+    monkeypatch.delenv("TEST_POSTGRES_URL", raising=False)
+
+    async def _consume() -> None:
+        agen = integration_conftest.pg_engine.__wrapped__()
+        await agen.__anext__()
+
+    with pytest.raises(pytest.fail.Exception, match="TEST_POSTGRES_URL is not set"):
+        asyncio.run(_consume())

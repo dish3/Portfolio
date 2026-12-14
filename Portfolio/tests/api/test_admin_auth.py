@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from app.core.config import settings
 from app.core.database import get_db
 from fastapi.testclient import TestClient
 
@@ -57,3 +58,30 @@ def test_admin_connectors_accessible_with_api_key(
     assert response.status_code == 200
     assert response.json() == []
     assert isolated_admin_db.execute.called
+
+
+def test_admin_rejects_raw_jwt_secret_and_placeholder_key_in_production(
+    client: TestClient,
+    isolated_admin_db: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Phase 4: JWT_SECRET cannot act as a static Bearer token, and dev key fails in production."""
+    raw_jwt_resp = client.get(
+        "/api/v1/admin/pending",
+        headers={"Authorization": f"Bearer {settings.JWT_SECRET}"},
+    )
+    assert raw_jwt_resp.status_code == 401
+
+    bearer_admin_resp = client.get(
+        "/api/v1/admin/pending",
+        headers={"Authorization": f"Bearer {settings.ADMIN_API_KEY}"},
+    )
+    assert bearer_admin_resp.status_code == 200
+
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "ADMIN_API_KEY", "development_admin_api_key")
+    prod_default_resp = client.get(
+        "/api/v1/admin/pending",
+        headers={"X-Admin-API-Key": "development_admin_api_key"},
+    )
+    assert prod_default_resp.status_code == 401
