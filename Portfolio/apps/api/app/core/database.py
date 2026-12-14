@@ -4,7 +4,7 @@ Uses SQLAlchemy 2.0 and asyncpg for PostgreSQL/Supabase connections.
 Sourced from NOVA_01 §2 and NOVA_06 §15.
 """
 
-from typing import AsyncGenerator, Optional
+from collections.abc import AsyncGenerator
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 from sqlalchemy import text
@@ -50,8 +50,8 @@ def build_async_database_url(raw_url: str) -> str:
     return url
 
 
-_engine: Optional[AsyncEngine] = None
-_last_url: Optional[str] = None
+_engine: AsyncEngine | None = None
+_last_url: str | None = None
 _pgvector_verified_url: str | None = None
 
 

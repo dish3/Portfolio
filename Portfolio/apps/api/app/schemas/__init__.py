@@ -11,11 +11,11 @@ from app.schemas.models import (
 )
 
 __all__ = [
+    "ConnectorResponse",
     "HealthResponse",
-    "SkillResponse",
-    "ProjectResponse",
     "PendingChangeCreate",
     "PendingChangeResponse",
+    "ProjectResponse",
     "ReviewChangeRequest",
-    "ConnectorResponse",
+    "SkillResponse",
 ]

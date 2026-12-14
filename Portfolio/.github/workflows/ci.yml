@@ -8,7 +8,7 @@ on:
 
 jobs:
   frontend:
-    name: Frontend (Next.js 14)
+    name: Frontend (Next.js 16)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -70,7 +70,7 @@ jobs:
           pip install ruff pytest pytest-asyncio httpx
 
       - name: Lint with Ruff
-        run: ruff check apps/api tests/
+        run: ruff check apps/api tests/ .github/scripts/
 
       - name: Run Backend Tests
         env:
@@ -79,3 +79,80 @@ jobs:
           ADMIN_API_KEY: "test_admin_key"
           INTERNAL_POLL_SECRET: "test_poll_secret"
         run: pytest tests/api/ -v
+
+  postgres-integration:
+    name: PostgreSQL Integration (pgvector PG16)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_disposable_postgres_password
+          POSTGRES_DB: nova_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d nova_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r apps/api/requirements.txt
+          pip install pytest pytest-asyncio httpx
+
+      - name: Wait for PostgreSQL & Enable pgvector Extension
+        env:
+          TEST_POSTGRES_URL: "postgresql+asyncpg://postgres:ci_disposable_postgres_password@127.0.0.1:5432/nova_test"
+        run: |
+          python - <<'PY'
+          import asyncio
+          import os
+          import asyncpg
+
+          async def main() -> None:
+              url = os.environ["TEST_POSTGRES_URL"].replace("postgresql+asyncpg://", "postgresql://", 1)
+              conn = None
+              for _ in range(15):
+                  try:
+                      conn = await asyncpg.connect(url)
+                      break
+                  except Exception:
+                      await asyncio.sleep(1)
+              if conn is None:
+                  raise SystemExit("CI PostgreSQL service failed readiness check.")
+              try:
+                  await conn.execute("CREATE EXTENSION IF NOT EXISTS vector;")
+                  enabled = await conn.fetchval(
+                      "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector');"
+                  )
+                  if not enabled:
+                      raise SystemExit("pgvector extension failed to install in CI PostgreSQL.")
+                  print("CI PostgreSQL service ready with pgvector enabled.")
+              finally:
+                  await conn.close()
+
+          asyncio.run(main())
+          PY
+
+      - name: Run PostgreSQL Integration Tests
+        env:
+          ENVIRONMENT: "test"
+          ADMIN_API_KEY: "test_admin_key"
+          INTERNAL_POLL_SECRET: "test_poll_secret"
+          TEST_POSTGRES_URL: "postgresql+asyncpg://postgres:ci_disposable_postgres_password@127.0.0.1:5432/nova_test"
+          NOVA_REQUIRE_POSTGRES_INTEGRATION: "1"
+          NOVA_REQUIRE_PGVECTOR: "1"
+        run: pytest tests/integration/ -v

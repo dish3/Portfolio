@@ -8,7 +8,12 @@ import hmac
 from fastapi import HTTPException, Security, status
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 
-from app.core.config import is_placeholder_internal_secret, settings
+from app.core.config import (
+    _is_placeholder_or_default_secret,
+    is_placeholder_internal_secret,
+    is_production_like_environment,
+    settings,
+)
 from app.core.logging import logger
 
 # Headers and bearer schemes
@@ -22,15 +27,31 @@ async def verify_admin_access(
     credentials: HTTPAuthorizationCredentials | None = Security(bearer_auth),
 ) -> dict:
     """
-    Validates admin identity via either API Key or JWT Bearer Token.
-    Returns the authenticated admin payload.
+    Validates admin identity via API Key (X-Admin-API-Key or Bearer ADMIN_API_KEY)
+    using constant-time comparison and fail-closed production checks.
     """
-    if api_key and api_key == settings.ADMIN_API_KEY:
+    env = (settings.ENVIRONMENT or "").strip().lower()
+    configured_key = (settings.ADMIN_API_KEY or "").strip()
+
+    if not configured_key or (
+        is_production_like_environment(env)
+        and _is_placeholder_or_default_secret("ADMIN_API_KEY", configured_key)
+    ):
+        logger.error("Rejected admin access: ADMIN_API_KEY is missing or misconfigured.")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Administrative authentication is not configured.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    expected_bytes = configured_key.encode("utf-8")
+
+    if api_key and hmac.compare_digest(api_key.encode("utf-8"), expected_bytes):
         return {"sub": "admin", "role": "admin", "auth_method": "api_key"}
 
     if credentials:
         token = credentials.credentials
-        if token == settings.ADMIN_API_KEY or token == settings.JWT_SECRET:
+        if token and hmac.compare_digest(token.encode("utf-8"), expected_bytes):
             return {"sub": "admin", "role": "admin", "auth_method": "bearer"}
 
     logger.warning("Unauthorized admin access attempt.")

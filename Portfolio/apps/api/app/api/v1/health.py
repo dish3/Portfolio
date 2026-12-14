@@ -3,6 +3,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.redaction import sanitize_error_message
 from app.schemas.models import HealthResponse
 
 router = APIRouter(tags=["Health"])
@@ -50,13 +51,10 @@ async def get_db_health(db: AsyncSession = Depends(get_db)) -> dict:
             "pending_changes_count": pending_changes_count,
         }
     except Exception as e:
-        err_str = str(e)
-        if "@" in err_str:
-            err_str = err_str.split("@")[-1]
         return {
             "status": "error",
             "error_type": type(e).__name__,
-            "error_message": err_str,
+            "error_message": sanitize_error_message(e),
         }
 
 

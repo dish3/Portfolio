@@ -4,7 +4,6 @@ Queries live PostgreSQL/Supabase database via SQLAlchemy 2.0.
 Sourced from NOVA_05 §9 and NOVA_06 §16.
 """
 
-from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -17,11 +16,11 @@ from app.schemas.models import ProjectResponse
 router = APIRouter(prefix="/projects", tags=["Projects"])
 
 
-@router.get("", response_model=List[ProjectResponse])
+@router.get("", response_model=list[ProjectResponse])
 async def list_published_projects(
-    tech: Optional[str] = Query(None, description="Filter by technology tag"),
+    tech: str | None = Query(None, description="Filter by technology tag"),
     db: AsyncSession = Depends(get_db),
-) -> List[Project]:
+) -> list[Project]:
     """
     List all published projects from PostgreSQL for the public portfolio showcase.
     Supports optional tech stack tag filtering.

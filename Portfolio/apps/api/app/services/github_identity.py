@@ -115,7 +115,7 @@ def extract_owner_repo_from_payload(repo_data: dict[str, Any]) -> tuple[str, str
     raw_url = str(repo_data.get("html_url") or "").strip()
     if raw_url:
         parsed = urlparse(raw_url)
-        if parsed.netloc.lower().endswith("github.com"):
+        if (parsed.hostname or "").lower() in {"github.com", "www.github.com"}:
             parts = [p for p in parsed.path.strip("/").split("/") if p]
             if len(parts) >= 2:
                 owner = parts[0]
@@ -139,7 +139,7 @@ def compute_github_proposal_key(repo_payload: dict[str, Any]) -> str:
     raw_url = str(repo_payload.get("html_url") or "").strip()
     if raw_url:
         parsed = urlparse(raw_url)
-        if parsed.netloc.lower().endswith("github.com"):
+        if (parsed.hostname or "").lower() in {"github.com", "www.github.com"}:
             parts = [p for p in parsed.path.strip("/").split("/") if p]
             if len(parts) >= 2:
                 owner = parts[0].lower()

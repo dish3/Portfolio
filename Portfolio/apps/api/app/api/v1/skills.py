@@ -4,7 +4,6 @@ Queries live PostgreSQL/Supabase database via SQLAlchemy 2.0.
 Sourced from NOVA_05 §3 and NOVA_06 §16.
 """
 
-from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
@@ -17,11 +16,11 @@ from app.schemas.models import SkillResponse
 router = APIRouter(prefix="/skills", tags=["Skills"])
 
 
-@router.get("", response_model=List[SkillResponse])
+@router.get("", response_model=list[SkillResponse])
 async def list_skills(
-    category: Optional[str] = Query(None, description="Filter by skill category"),
+    category: str | None = Query(None, description="Filter by skill category"),
     db: AsyncSession = Depends(get_db),
-) -> List[Skill]:
+) -> list[Skill]:
     """
     List skills for knowledge graph badges and proficiency visualizers from PostgreSQL.
     """

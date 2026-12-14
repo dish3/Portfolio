@@ -99,7 +99,7 @@ def validate_production_configuration(
         )
 
     if _has_hosted_production_runtime_marker() and (
-        not explicit_env or env in {"development", "dev", "local"}
+        not explicit_env or env in _NON_PRODUCTION_ENVS
     ):
         raise RuntimeError(
             "Hosted production runtime detected while ENVIRONMENT is unset or set to development. "

@@ -4,7 +4,7 @@ Sourced from NOVA_01 §5 and NOVA_06 §15.
 """
 
 import logging
-from typing import Any, Dict, List
+from typing import Any
 
 import httpx
 
@@ -17,13 +17,13 @@ logger = logging.getLogger("nova.knowledge_graph")
 
 class KnowledgeGraphService:
     @staticmethod
-    async def embed_entity(entity_type: str, title: str, description: str, tech_stack: List[str]) -> List[float]:
+    async def embed_entity(entity_type: str, title: str, description: str, tech_stack: list[str]) -> list[float]:
         text_content = f"{title}. {description}. Technologies: {', '.join(tech_stack)}"
         embedding = await gemini_client.get_embedding(text_content)
         return embedding
 
     @staticmethod
-    async def trigger_frontend_revalidation(paths: List[str]) -> Dict[str, Any]:
+    async def trigger_frontend_revalidation(paths: list[str]) -> dict[str, Any]:
         results = {}
         async with httpx.AsyncClient(timeout=10.0) as client:
             for path in paths:

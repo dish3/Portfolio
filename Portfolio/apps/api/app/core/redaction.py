@@ -11,7 +11,10 @@ import httpx
 
 from app.core.config import settings
 
-_URL_CREDENTIALS_RE = re.compile(r"(https?://)[^/@\s]+:[^/@\s]+@", re.IGNORECASE)
+_URL_CREDENTIALS_RE = re.compile(
+    r"((?:https?|postgres(?:ql)?(?:\+[a-z0-9_]+)?)://)[^/@\s]+:[^/@\s]+@",
+    re.IGNORECASE,
+)
 _QUERY_SECRET_RE = re.compile(
     r"([?&](?:key|api_key|token|access_token|secret|password)=)[^&\s'\"]+",
     re.IGNORECASE,

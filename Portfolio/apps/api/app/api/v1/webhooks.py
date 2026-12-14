@@ -11,7 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.github_agent import GitHubAgent
 from app.connectors.github import github_connector, verify_github_signature
-from app.core.config import settings
+from app.core.config import (
+    is_placeholder_internal_secret,
+    is_production_like_environment,
+    settings,
+)
 from app.core.database import get_db
 from app.core.logging import logger
 from app.models.db_models import PendingChange, Project
@@ -39,12 +43,20 @@ async def handle_github_webhook(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     body_bytes = await request.body()
-    webhook_secret = settings.GITHUB_WEBHOOK_SECRET
+    webhook_secret = (settings.GITHUB_WEBHOOK_SECRET or "").strip()
+
+    if is_production_like_environment(settings.ENVIRONMENT) and is_placeholder_internal_secret(
+        webhook_secret
+    ):
+        logger.error("Rejected GitHub webhook: GITHUB_WEBHOOK_SECRET is not configured.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Webhook authentication is not configured.",
+        )
 
     if (
         webhook_secret
-        and webhook_secret != "NOT_CONFIGURED"
-        and settings.ENVIRONMENT != "test"
+        and not is_placeholder_internal_secret(webhook_secret)
         and not verify_github_signature(body_bytes, x_hub_signature_256, webhook_secret)
     ):
         logger.warning("Rejected GitHub webhook with invalid HMAC signature.")

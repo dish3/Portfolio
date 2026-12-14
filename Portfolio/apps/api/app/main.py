@@ -3,6 +3,8 @@ NOVA AI Portfolio OS — FastAPI Application Entrypoint.
 """
 
 import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 # Ensure app package and root are on sys.path
@@ -29,6 +31,24 @@ from app.core.logging import logger
 from app.models.db_models import ensure_pgvector_available
 
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Validates runtime/pgvector configuration on startup and logs lifecycle boundaries."""
+    validate_production_configuration(settings)
+    ensure_pgvector_available(settings.ENVIRONMENT)
+    if is_production_like_environment(settings.ENVIRONMENT):
+        await verify_pgvector_server_support(get_engine(), settings.ENVIRONMENT)
+    logger.info(
+        "Starting %s API in [%s] environment",
+        settings.PROJECT_NAME,
+        settings.ENVIRONMENT,
+    )
+    try:
+        yield
+    finally:
+        logger.info("Shutting down %s API", settings.PROJECT_NAME)
+
+
 def create_application() -> FastAPI:
     """Creates and configures the FastAPI application instance."""
     validate_production_configuration(settings)
@@ -43,6 +63,7 @@ def create_application() -> FastAPI:
         docs_url="/docs",
         redoc_url="/redoc",
         openapi_url="/openapi.json",
+        lifespan=lifespan,
     )
 
     # Configure CORS
@@ -59,22 +80,6 @@ def create_application() -> FastAPI:
 
     # Mount API v1 router under /api/v1
     app.include_router(api_v1_router, prefix="/api/v1")
-
-    @app.on_event("startup")
-    async def startup_event() -> None:
-        validate_production_configuration(settings)
-        ensure_pgvector_available(settings.ENVIRONMENT)
-        if is_production_like_environment(settings.ENVIRONMENT):
-            await verify_pgvector_server_support(get_engine(), settings.ENVIRONMENT)
-        logger.info(
-            "Starting %s API in [%s] environment",
-            settings.PROJECT_NAME,
-            settings.ENVIRONMENT,
-        )
-
-    @app.on_event("shutdown")
-    async def shutdown_event() -> None:
-        logger.info("Shutting down %s API", settings.PROJECT_NAME)
 
     return app
 
