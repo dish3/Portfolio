@@ -1,9 +1,16 @@
 import React from "react";
 import { AdminHeader } from "@/components/admin/admin-header";
+import { AdminDisabledState } from "@/components/admin/admin-disabled-state";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { requireServerAdminUser } from "@/lib/admin-server-auth";
 
-export default function AdminSettingsPage() {
+export default async function AdminSettingsPage() {
+  const user = await requireServerAdminUser();
+  if (!user) {
+    return <AdminDisabledState />;
+  }
+
   return (
     <div className="space-y-6">
       <AdminHeader

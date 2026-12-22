@@ -1,10 +1,17 @@
 import React from "react";
 import { AdminHeader } from "@/components/admin/admin-header";
+import { AdminDisabledState } from "@/components/admin/admin-disabled-state";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { requireServerAdminUser } from "@/lib/admin-server-auth";
 import { Clock, FolderGit2, Radio, Sparkles } from "lucide-react";
 
-export default function AdminDashboardPage() {
+export default async function AdminDashboardPage() {
+  const user = await requireServerAdminUser();
+  if (!user) {
+    return <AdminDisabledState />;
+  }
+
   return (
     <div className="space-y-6">
       <AdminHeader

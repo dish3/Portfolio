@@ -1,7 +1,9 @@
 import React from "react";
 import { AdminHeader } from "@/components/admin/admin-header";
+import { AdminDisabledState } from "@/components/admin/admin-disabled-state";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { requireServerAdminUser } from "@/lib/admin-server-auth";
 import { Radio } from "lucide-react";
 
 const REGISTERED_CONNECTORS = [
@@ -18,7 +20,12 @@ const REGISTERED_CONNECTORS = [
   { platform: "Instagram", status: "Future", auto: false, desc: "Photography & creative portfolio feed" },
 ];
 
-export default function AdminConnectorsPage() {
+export default async function AdminConnectorsPage() {
+  const user = await requireServerAdminUser();
+  if (!user) {
+    return <AdminDisabledState />;
+  }
+
   return (
     <div className="space-y-6">
       <AdminHeader

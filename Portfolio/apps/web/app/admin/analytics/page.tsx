@@ -1,9 +1,16 @@
 import React from "react";
 import { AdminHeader } from "@/components/admin/admin-header";
+import { AdminDisabledState } from "@/components/admin/admin-disabled-state";
 import { EmptyState } from "@/components/ui/empty-state";
+import { requireServerAdminUser } from "@/lib/admin-server-auth";
 import { BarChart3 } from "lucide-react";
 
-export default function AdminAnalyticsPage() {
+export default async function AdminAnalyticsPage() {
+  const user = await requireServerAdminUser();
+  if (!user) {
+    return <AdminDisabledState />;
+  }
+
   return (
     <div className="space-y-6">
       <AdminHeader
