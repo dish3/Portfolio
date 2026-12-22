@@ -521,15 +521,15 @@ class Settings(BaseSettings):
                 except json.JSONDecodeError as exc:
                     raise ValueError("ALLOWED_HOSTS JSON string must be a valid list.") from exc
                 if not isinstance(parsed, list):
-                    # Pydantic v2 wraps ValueError (not TypeError) into ValidationError.
-                    raise ValueError("ALLOWED_HOSTS JSON value must be a list.")  # noqa: TRY004
+                    raise ValueError("ALLOWED_HOSTS JSON value must be a list.")
                 raw_items = parsed
             else:
                 raw_items = stripped.split(",")
         elif isinstance(v, (list, tuple, set)):
             raw_items = list(v)
         else:
-            raise ValueError("ALLOWED_HOSTS must be a list or comma-separated string of hostnames.")
+            # Pydantic v2 wraps ValueError (not TypeError) into ValidationError.
+            raise ValueError("ALLOWED_HOSTS must be a list or comma-separated string of hostnames.")  # noqa: TRY004
 
         hosts: list[str] = []
         seen: set[str] = set()
@@ -572,15 +572,15 @@ class Settings(BaseSettings):
                 except json.JSONDecodeError as exc:
                     raise ValueError("CORS_ORIGINS JSON string must be a valid list.") from exc
                 if not isinstance(parsed, list):
-                    # Pydantic v2 wraps ValueError (not TypeError) into ValidationError.
-                    raise ValueError("CORS_ORIGINS JSON value must be a list.")  # noqa: TRY004
+                    raise ValueError("CORS_ORIGINS JSON value must be a list.")
                 raw_items = parsed
             else:
                 raw_items = stripped.split(",")
         elif isinstance(v, (list, tuple, set)):
             raw_items = list(v)
         else:
-            raise ValueError("CORS_ORIGINS must be a list or comma-separated string of origins.")
+            # Pydantic v2 wraps ValueError (not TypeError) into ValidationError.
+            raise ValueError("CORS_ORIGINS must be a list or comma-separated string of origins.")  # noqa: TRY004
 
         origins: list[str] = []
         seen: set[str] = set()
@@ -646,15 +646,15 @@ class Settings(BaseSettings):
                 except json.JSONDecodeError as exc:
                     raise ValueError("GITHUB_REPOSITORIES JSON string must be a valid list.") from exc
                 if not isinstance(parsed, list):
-                    # Pydantic v2 wraps ValueError (not TypeError) into ValidationError.
-                    raise ValueError("GITHUB_REPOSITORIES JSON value must be a list.")  # noqa: TRY004
+                    raise ValueError("GITHUB_REPOSITORIES JSON value must be a list.")
                 raw_items = parsed
             else:
                 raw_items = stripped.split(",")
         elif isinstance(v, (list, tuple, set)):
             raw_items = list(v)
         else:
-            raise ValueError("GITHUB_REPOSITORIES must be a list or comma-separated string of 'owner/repo' entries.")
+            # Pydantic v2 wraps ValueError (not TypeError) into ValidationError.
+            raise ValueError("GITHUB_REPOSITORIES must be a list or comma-separated string of 'owner/repo' entries.")  # noqa: TRY004
 
         repos: list[str] = []
         seen = set()
