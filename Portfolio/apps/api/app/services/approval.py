@@ -118,6 +118,8 @@ class ApprovalService:
     async def propose_change(
         proposal: PendingChangeCreate,
         db: AsyncSession | None = None,
+        *,
+        commit: bool = True,
     ) -> dict[str, Any]:
         ApprovalService.validate_proposal(proposal)
         logger.info(
@@ -229,11 +231,20 @@ class ApprovalService:
                     return _to_response(row, duplicate_skipped=True, skip_reason=reason)
 
                 try:
-                    db.add(pending_obj)
-                    await db.commit()
-                    await db.refresh(pending_obj)
+                    if commit:
+                        db.add(pending_obj)
+                        await db.commit()
+                        await db.refresh(pending_obj)
+                    elif hasattr(db, "begin_nested"):
+                        async with db.begin_nested():
+                            db.add(pending_obj)
+                            await db.flush()
+                    else:
+                        db.add(pending_obj)
+                        await db.flush()
                 except IntegrityError as exc:
-                    await db.rollback()
+                    if commit:
+                        await db.rollback()
                     if _is_expected_open_proposal_unique_violation(exc):
                         conflict = await _find_existing_conflict(open_only=True)
                         if conflict is not None:
@@ -241,7 +252,8 @@ class ApprovalService:
                             return _to_response(row, duplicate_skipped=True, skip_reason=reason)
                     raise
                 except Exception:
-                    await db.rollback()
+                    if commit:
+                        await db.rollback()
                     raise
 
                 return _to_response(pending_obj)
@@ -380,9 +392,10 @@ class ApprovalService:
             await db.flush()
             await db.commit()
         except Exception:
-            pending_record.decision = original_decision
-            pending_record.reviewed_at = original_reviewed_at
             await db.rollback()
+            if not isinstance(db, AsyncSession):
+                pending_record.decision = original_decision
+                pending_record.reviewed_at = original_reviewed_at
             raise
 
         revalidation_paths = ["/", "/projects"]

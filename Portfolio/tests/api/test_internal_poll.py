@@ -29,7 +29,13 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.gemini_client import gemini_client
 from app.core.security import verify_internal_poll_secret
-from app.models.db_models import Connector, PendingChange, Project
+from app.models.db_models import (
+    Connector,
+    GitHubWebhookDelivery,
+    GitHubWebhookPayload,
+    PendingChange,
+    Project,
+)
 from app.services.github_polling import poll_configured_github_repositories
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -69,6 +75,8 @@ class _IsolatedPollSession:
         self.pending: dict[UUID, PendingChange] = {}
         self.projects: dict[UUID, Project] = {}
         self.connectors: dict[str, Connector] = {}
+        self.webhook_payloads: dict[str, GitHubWebhookPayload] = {}
+        self.webhook_deliveries: dict[UUID, GitHubWebhookDelivery] = {}
         self.other_adds: list[Any] = []
         self.commit_calls = 0
         self.rollback_calls = 0
@@ -127,6 +135,12 @@ class _IsolatedPollSession:
             return _FakeResult([])
 
         return _FakeResult([])
+
+    async def flush(self) -> None:
+        now = datetime.now(UTC)
+        for pending in self.pending.values():
+            if getattr(pending, "created_at", None) is None:
+                pending.created_at = now
 
     async def commit(self) -> None:
         if self.fail_on_commit is not None:
@@ -704,6 +718,8 @@ class _SharedConcurrentStore:
         self.pending: dict[UUID, PendingChange] = {}
         self.projects: dict[UUID, Project] = {}
         self.connectors: dict[str, Connector] = {}
+        self.webhook_payloads: dict[str, GitHubWebhookPayload] = {}
+        self.webhook_deliveries: dict[UUID, GitHubWebhookDelivery] = {}
         self.advisory_locks_called: list[int] = []
         self.use_postgres_dialect = use_postgres_dialect
         self.integrity_errors_raised = 0
@@ -966,6 +982,7 @@ def test_polling_and_webhook_coordinate_to_prevent_duplicate_proposals(
             headers={
                 "Content-Type": "application/json",
                 "X-GitHub-Event": "push",
+                "X-GitHub-Delivery": str(uuid4()),
                 "X-Hub-Signature-256": sig,
             },
         )
@@ -1003,6 +1020,8 @@ def test_polling_and_webhook_coordinate_to_prevent_duplicate_proposals(
         assert wh_resp_2.status_code == 200
         assert wh_resp_2.json()["status"] == "queued_for_approval"
         assert len(session.pending) == 2
+        assert len(session.webhook_payloads) == 2
+        assert all(p.status == "processed" and p.lease_token is None for p in session.webhook_payloads.values())
     finally:
         settings.GITHUB_WEBHOOK_SECRET = original_wh_secret
 

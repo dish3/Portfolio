@@ -3,6 +3,7 @@ SQLAlchemy 2.0 Database Models for NOVA.
 Sourced strictly from NOVA_02_Database_Design.md.
 """
 
+import datetime as dt
 import uuid
 from datetime import date, datetime
 from typing import Any
@@ -10,6 +11,7 @@ from typing import Any
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -151,7 +153,7 @@ class TimelineEvent(Base):
     type: Mapped[str | None] = mapped_column(String, nullable=True)
     title: Mapped[str | None] = mapped_column(String, nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
     related_project_id: Mapped[uuid.UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True
     )
@@ -278,3 +280,69 @@ class ChatMessage(Base):
     role: Mapped[str | None] = mapped_column(String, nullable=True)
     content: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=func.now())
+
+
+class GitHubWebhookPayload(Base):
+    __tablename__ = "github_webhook_payloads"
+    __table_args__ = (
+        CheckConstraint(
+            "payload_sha256 ~ '^[0-9a-f]{64}$'",
+            name="chk_github_webhook_payloads_sha256_hex",
+        ),
+        CheckConstraint(
+            "length(btrim(event_type)) > 0",
+            name="chk_github_webhook_payloads_event_type_nonempty",
+        ),
+        CheckConstraint(
+            "status in ('processing', 'processed', 'ignored', 'failed')",
+            name="chk_github_webhook_payloads_status",
+        ),
+        CheckConstraint(
+            "attempt_count >= 0",
+            name="chk_github_webhook_payloads_attempt_count",
+        ),
+        CheckConstraint(
+            "(status = 'processing' and lease_token is not null and lease_expires_at is not null) "
+            "or (status in ('processed', 'ignored', 'failed') and lease_token is null and lease_expires_at is null)",
+            name="chk_github_webhook_payloads_lease_consistency",
+        ),
+        Index("idx_github_webhook_payloads_status_lease", "status", "lease_expires_at"),
+        Index(
+            "idx_github_webhook_payloads_active_lease_expires",
+            "lease_expires_at",
+            postgresql_where=text("status = 'processing'"),
+        ),
+    )
+
+    payload_sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event_type: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    lease_token: Mapped[uuid.UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now()
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class GitHubWebhookDelivery(Base):
+    __tablename__ = "github_webhook_deliveries"
+    __table_args__ = (
+        Index("idx_github_webhook_deliveries_payload_sha256", "payload_sha256"),
+        Index("idx_github_webhook_deliveries_received_at", text("received_at DESC")),
+    )
+
+    delivery_id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    payload_sha256: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("github_webhook_payloads.payload_sha256", ondelete="CASCADE"),
+        nullable=False,
+    )
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=func.now()
+    )

@@ -18,6 +18,8 @@ from apps.api.app.models.db_models import (
     Base,
     Certificate,
     Connector,
+    GitHubWebhookDelivery,
+    GitHubWebhookPayload,
     LeetCodeSnapshot,
     PendingChange,
     Project,
@@ -44,6 +46,8 @@ def test_required_tables_present() -> None:
         "leetcode_snapshots",
         "visits",
         "chat_messages",
+        "github_webhook_payloads",
+        "github_webhook_deliveries",
     }
     assert expected.issubset(table_names), f"Missing tables: {expected - table_names}"
 
@@ -157,14 +161,17 @@ def test_project_response_normalizes_null_tech_stack() -> None:
 
 
 def test_sql_migrations_match_orm_tables_and_columns() -> None:
-    """Phase 3: Verifies 001_initial_schema.sql + 002_pending_changes_dedup.sql match ORM table/column names."""
+    """Phase 3 / C2-E.5-B: Verifies 001 + 002 + 003 SQL migrations match ORM table/column names."""
     repo_root = Path(__file__).resolve().parents[2]
     sql_001 = (repo_root / "database" / "migrations" / "001_initial_schema.sql").read_text(encoding="utf-8")
     sql_002 = (repo_root / "database" / "migrations" / "002_pending_changes_dedup.sql").read_text(encoding="utf-8")
+    sql_003 = (
+        repo_root / "database" / "migrations" / "003_github_webhook_replay_protection.sql"
+    ).read_text(encoding="utf-8")
 
     table_blocks = re.findall(
         r"create table if not exists\s+([a-z_]+)\s*\((.*?)\n\);",
-        sql_001,
+        f"{sql_001}\n{sql_003}",
         flags=re.IGNORECASE | re.DOTALL,
     )
     sql_columns: dict[str, set[str]] = {}
@@ -187,3 +194,29 @@ def test_sql_migrations_match_orm_tables_and_columns() -> None:
     for table_name, table in Base.metadata.tables.items():
         orm_cols = {c.name.lower() for c in table.columns}
         assert orm_cols == sql_columns[table_name], f"Column mismatch in {table_name}: ORM={orm_cols} vs SQL={sql_columns[table_name]}"
+
+
+def test_github_webhook_replay_table_metadata() -> None:
+    """Verifies ORM constraints and indexes for webhook replay protection tables."""
+    payload_constraints = {
+        c.name for c in GitHubWebhookPayload.__table__.constraints if getattr(c, "name", None)
+    }
+    assert {
+        "chk_github_webhook_payloads_sha256_hex",
+        "chk_github_webhook_payloads_event_type_nonempty",
+        "chk_github_webhook_payloads_status",
+        "chk_github_webhook_payloads_attempt_count",
+        "chk_github_webhook_payloads_lease_consistency",
+    }.issubset(payload_constraints)
+
+    payload_indexes = {idx.name for idx in GitHubWebhookPayload.__table__.indexes}
+    assert {
+        "idx_github_webhook_payloads_status_lease",
+        "idx_github_webhook_payloads_active_lease_expires",
+    }.issubset(payload_indexes)
+
+    delivery_indexes = {idx.name for idx in GitHubWebhookDelivery.__table__.indexes}
+    assert {
+        "idx_github_webhook_deliveries_payload_sha256",
+        "idx_github_webhook_deliveries_received_at",
+    }.issubset(delivery_indexes)

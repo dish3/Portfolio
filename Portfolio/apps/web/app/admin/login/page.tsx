@@ -2,7 +2,6 @@ import React from "react";
 import Link from "next/link";
 import { Lock, ArrowLeft, Shield } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 
 export default function AdminLoginPage() {
   return (
@@ -15,7 +14,7 @@ export default function AdminLoginPage() {
             </div>
             <CardTitle className="text-xl font-mono">NOVA OS Authentication</CardTitle>
             <CardDescription className="text-xs">
-              Administrative credentials required. Authentication skeleton is established for Supabase / NextAuth integration.
+              Administrative authentication required. Production admin access remains disabled until identity login is configured.
             </CardDescription>
           </CardHeader>
 
@@ -23,18 +22,12 @@ export default function AdminLoginPage() {
             <div className="p-3 rounded-lg bg-surface-subtle border border-border-subtle text-xs text-foreground-secondary space-y-1">
               <div className="flex items-center gap-1.5 text-accent-amber font-semibold font-mono">
                 <Shield className="w-3.5 h-3.5" />
-                <span>Phase 00 Skeleton Mode</span>
+                <span>Login Flow Pending Identity Provider</span>
               </div>
               <p>
-                In development, navigate directly to <code className="text-foreground font-mono">/admin</code> with dev bypass or set the session cookie.
+                Signed HMAC-SHA256 session verification is enforced on all admin routes. Interactive sign-in (Supabase Auth / NextAuth) is not yet enabled.
               </p>
             </div>
-
-            <Link href="/admin" className="block">
-              <Button variant="primary" className="w-full">
-                Enter Admin Dashboard Shell
-              </Button>
-            </Link>
 
             <Link href="/" className="inline-flex items-center gap-1.5 text-xs font-mono text-foreground-muted hover:text-foreground">
               <ArrowLeft className="w-3.5 h-3.5" />

@@ -554,6 +554,9 @@ async def test_pgvector_server_check_fails_closed_in_production_when_extension_m
 ) -> None:
     """Task 3 & 6: Server capability check fails in production when PostgreSQL lacks pgvector."""
     if has_pgvector_extension:
+        # Ensure the extension is enabled independently of earlier pg_session_factory runs.
+        async with pg_engine.begin() as conn:
+            await conn.exec_driver_sql("create extension if not exists vector;")
         await verify_pgvector_server_support(pg_engine, "production")
     else:
         with pytest.raises(RuntimeError, match="missing|does not have"):

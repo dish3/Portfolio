@@ -36,11 +36,11 @@ Output strictly as a valid JSON object matching:
 
 class GitHubAgent:
     @staticmethod
-    async def process_repository(
+    async def build_proposal(
         repo_payload: dict[str, Any],
-        db: AsyncSession | None = None,
-        existing_project_id: str | None = None
-    ) -> dict[str, Any]:
+        existing_project_id: str | None = None,
+    ) -> PendingChangeCreate:
+        """Runs Gemini synthesis on authoritative repo metadata with no database transaction held."""
         repo_name = repo_payload.get("name", "Unknown Repo")
         logger.info("GitHub Agent analyzing repository: %s", repo_name)
 
@@ -87,7 +87,7 @@ Recent Commits:
 
         ai_rationale = analysis.get("ai_rationale") or f"Analyzed repository {repo_name} commits and README."
 
-        proposal = PendingChangeCreate(
+        return PendingChangeCreate(
             agent="github_agent",
             entity_type="project",
             entity_id=existing_project_id,
@@ -97,5 +97,14 @@ Recent Commits:
             ai_rationale=ai_rationale,
         )
 
-        queued_change = await ApprovalService.propose_change(proposal, db=db)
-        return queued_change
+    @staticmethod
+    async def process_repository(
+        repo_payload: dict[str, Any],
+        db: AsyncSession | None = None,
+        existing_project_id: str | None = None
+    ) -> dict[str, Any]:
+        proposal = await GitHubAgent.build_proposal(
+            repo_payload,
+            existing_project_id=existing_project_id,
+        )
+        return await ApprovalService.propose_change(proposal, db=db)

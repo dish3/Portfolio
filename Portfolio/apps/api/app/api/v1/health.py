@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.redaction import sanitize_error_message
+from app.core.security import verify_admin_access
 from app.schemas.models import HealthResponse
 
 router = APIRouter(tags=["Health"])
@@ -14,7 +15,7 @@ async def get_health() -> dict:
     return {"status": "ok"}
 
 
-@router.get("/health/db")
+@router.get("/health/db", dependencies=[Depends(verify_admin_access)])
 async def get_db_health(db: AsyncSession = Depends(get_db)) -> dict:
     """
     Diagnostic database connectivity check.

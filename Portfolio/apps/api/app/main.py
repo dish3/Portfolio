@@ -18,6 +18,7 @@ for _p in [str(_api_dir), str(_root_dir)]:
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api.v1.health import router as root_health_router
 from app.api.v1.router import api_v1_router
@@ -53,6 +54,8 @@ def create_application() -> FastAPI:
     """Creates and configures the FastAPI application instance."""
     validate_production_configuration(settings)
     ensure_pgvector_available(settings.ENVIRONMENT)
+    is_prod_like = is_production_like_environment(settings.ENVIRONMENT)
+    expose_api_docs = not is_prod_like
     app = FastAPI(
         title=f"{settings.PROJECT_NAME} AI Portfolio OS API",
         description=(
@@ -60,20 +63,38 @@ def create_application() -> FastAPI:
             "approval workflows, and knowledge graph embeddings."
         ),
         version="0.1.0",
-        docs_url="/docs",
-        redoc_url="/redoc",
-        openapi_url="/openapi.json",
+        docs_url="/docs" if expose_api_docs else None,
+        redoc_url="/redoc" if expose_api_docs else None,
+        openapi_url="/openapi.json" if expose_api_docs else None,
         lifespan=lifespan,
     )
 
-    # Configure CORS
+    # Configure CORS (explicit origins + optional narrowly constrained HTTPS preview regex)
+    cors_origins = (
+        list(settings.CORS_ORIGINS)
+        if isinstance(settings.CORS_ORIGINS, list)
+        else [settings.CORS_ORIGINS]
+    )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.CORS_ORIGINS if isinstance(settings.CORS_ORIGINS, list) else [settings.CORS_ORIGINS],
+        allow_origins=cors_origins,
+        allow_origin_regex=settings.CORS_ALLOW_ORIGIN_REGEX or None,
         allow_credentials=True,
-        allow_methods=["*"],
+        allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
+
+    # Enforce strict Host header allowlist in production-like environments (runs outermost over CORS)
+    if is_prod_like:
+        allowed_hosts = (
+            list(settings.ALLOWED_HOSTS)
+            if isinstance(settings.ALLOWED_HOSTS, list)
+            else [settings.ALLOWED_HOSTS]
+        )
+        app.add_middleware(
+            TrustedHostMiddleware,
+            allowed_hosts=allowed_hosts,
+        )
 
     # Mount Root health check (required: GET /health -> {"status": "ok"})
     app.include_router(root_health_router)

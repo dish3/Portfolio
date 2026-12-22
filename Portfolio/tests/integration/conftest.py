@@ -8,6 +8,7 @@ no local or CI disposable PostgreSQL database is configured via TEST_POSTGRES_UR
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -94,6 +95,8 @@ async def _has_pgvector_extension(conn: AsyncConnection) -> bool:
 async def drop_integration_schema(conn: AsyncConnection) -> None:
     """Drops disposable integration tables in reverse dependency order."""
     for table_name in (
+        "github_webhook_deliveries",
+        "github_webhook_payloads",
         "project_skills",
         "timeline_events",
         "updates",
@@ -306,6 +309,134 @@ async def create_pre_002_schema(conn: AsyncConnection) -> None:
         )
 
 
+_DOLLAR_TAG_RE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
+
+
+def split_sql_statements(sql: str) -> list[str]:
+    """
+    Splits a PostgreSQL SQL script into executable statements without breaking on
+    semicolons inside line comments (--), nested block comments (/* ... */),
+    quoted strings/identifiers ('...', E'...', "..."), or dollar-quoted blocks ($$...$$).
+    """
+    statements: list[str] = []
+    buf: list[str] = []
+    i = 0
+    n = len(sql)
+
+    while i < n:
+        ch = sql[i]
+
+        # Line comment: -- ... \n
+        if ch == "-" and i + 1 < n and sql[i + 1] == "-":
+            newline_idx = sql.find("\n", i + 2)
+            if newline_idx == -1:
+                i = n
+            else:
+                buf.append("\n")
+                i = newline_idx + 1
+            continue
+
+        # Block comment (PostgreSQL supports nested /* ... */)
+        if ch == "/" and i + 1 < n and sql[i + 1] == "*":
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if sql[i] == "/" and i + 1 < n and sql[i + 1] == "*":
+                    depth += 1
+                    i += 2
+                elif sql[i] == "*" and i + 1 < n and sql[i + 1] == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            if depth > 0:
+                raise ValueError("Unterminated SQL block comment in migration script.")
+            buf.append(" ")
+            continue
+
+        # Single-quoted string literal ('...' or E'...')
+        if ch == "'":
+            prev_char = sql[i - 1] if i > 0 else ""
+            before_prev = sql[i - 2] if i > 1 else ""
+            allow_backslash = prev_char in ("e", "E") and (
+                i == 1 or not (before_prev.isalnum() or before_prev == "_")
+            )
+            start = i
+            i += 1
+            closed = False
+            while i < n:
+                if allow_backslash and sql[i] == "\\":
+                    i += 2
+                    continue
+                if sql[i] == "'":
+                    if i + 1 < n and sql[i + 1] == "'":
+                        i += 2
+                        continue
+                    i += 1
+                    closed = True
+                    break
+                i += 1
+            if not closed:
+                raise ValueError("Unterminated SQL string literal in migration script.")
+            buf.append(sql[start:i])
+            continue
+
+        # Double-quoted identifier ("...")
+        if ch == '"':
+            start = i
+            i += 1
+            closed = False
+            while i < n:
+                if sql[i] == '"':
+                    if i + 1 < n and sql[i + 1] == '"':
+                        i += 2
+                        continue
+                    i += 1
+                    closed = True
+                    break
+                i += 1
+            if not closed:
+                raise ValueError("Unterminated SQL quoted identifier in migration script.")
+            buf.append(sql[start:i])
+            continue
+
+        # Dollar-quoted string literal ($$...$$ or $tag$...$tag$)
+        if ch == "$":
+            tag_match = _DOLLAR_TAG_RE.match(sql, i)
+            if tag_match is not None:
+                tag = tag_match.group(0)
+                end_idx = sql.find(tag, i + len(tag))
+                if end_idx == -1:
+                    raise ValueError(f"Unterminated dollar-quoted SQL block {tag} in migration script.")
+                end_pos = end_idx + len(tag)
+                buf.append(sql[i:end_pos])
+                i = end_pos
+                continue
+
+        # Statement terminator outside comments and literals
+        if ch == ";":
+            stmt = "".join(buf).strip()
+            if stmt:
+                statements.append(stmt)
+            buf.clear()
+            i += 1
+            continue
+
+        buf.append(ch)
+        i += 1
+
+    trailing = "".join(buf).strip()
+    if trailing:
+        statements.append(trailing)
+    return statements
+
+
+async def execute_sql_script(conn: AsyncConnection, sql_text: str) -> None:
+    """Executes all SQL statements parsed from a migration script in order."""
+    for statement in split_sql_statements(sql_text):
+        await conn.exec_driver_sql(statement)
+
+
 async def apply_migration_002(conn: AsyncConnection, *, run_twice: bool = True) -> None:
     """
     Executes database/migrations/002_pending_changes_dedup.sql via raw driver SQL
@@ -315,8 +446,18 @@ async def apply_migration_002(conn: AsyncConnection, *, run_twice: bool = True) 
     migration_sql = migration_002_path.read_text(encoding="utf-8")
     iterations = 2 if run_twice else 1
     for _ in range(iterations):
-        for statement in [s.strip() for s in migration_sql.split(";") if s.strip()]:
-            await conn.exec_driver_sql(statement)
+        await execute_sql_script(conn, migration_sql)
+
+
+async def apply_migration_003(conn: AsyncConnection, *, run_twice: bool = True) -> None:
+    """Executes database/migrations/003_github_webhook_replay_protection.sql via raw driver SQL."""
+    migration_003_path = (
+        _REPO_ROOT / "database" / "migrations" / "003_github_webhook_replay_protection.sql"
+    )
+    migration_sql = migration_003_path.read_text(encoding="utf-8")
+    iterations = 2 if run_twice else 1
+    for _ in range(iterations):
+        await execute_sql_script(conn, migration_sql)
 
 
 @pytest_asyncio.fixture
@@ -328,10 +469,11 @@ async def has_pgvector_extension(pg_engine: AsyncEngine) -> bool:
 
 @pytest_asyncio.fixture
 async def pg_session_factory(pg_engine: AsyncEngine) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    """Creates isolated tables for the integration test run and applies migration 002."""
+    """Creates isolated tables for the integration test run and applies migrations 002 and 003."""
     async with pg_engine.begin() as conn:
         await create_pre_002_schema(conn)
         await apply_migration_002(conn, run_twice=True)
+        await apply_migration_003(conn, run_twice=True)
 
     factory = async_sessionmaker(
         bind=pg_engine,

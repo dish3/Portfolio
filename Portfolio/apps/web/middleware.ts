@@ -1,22 +1,39 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { verifyAdminSession } from "./lib/auth";
+import {
+  isAdminSessionConfigured,
+  isProductionAdminDisabled,
+  verifyAdminSession,
+} from "./lib/auth";
 
-export function middleware(request: NextRequest) {
+export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Protect all /admin routes
-  if (pathname.startsWith("/admin")) {
-    const isAuthenticated = verifyAdminSession(request);
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+    // Keep production admin portal disabled until a real credential/IdP login flow exists,
+    // and fail closed if the signing secret is missing or placeholder in production.
+    if (
+      isProductionAdminDisabled() ||
+      (process.env.NODE_ENV === "production" && !isAdminSessionConfigured())
+    ) {
+      return NextResponse.json(
+        {
+          message:
+            "Admin access is disabled in production until authentication login infrastructure is configured.",
+        },
+        { status: 503 }
+      );
+    }
 
-    // If unauthenticated and not already on the login skeleton, redirect or set header
-    if (!isAuthenticated && !pathname.startsWith("/admin/login")) {
-      // In development mode without dev bypass, redirect to login skeleton
-      if (process.env.ADMIN_BYPASS_DEV !== "true") {
-        const loginUrl = new URL("/admin/login", request.url);
-        loginUrl.searchParams.set("from", pathname);
-        return NextResponse.redirect(loginUrl);
-      }
+    if (pathname === "/admin/login" || pathname.startsWith("/admin/login/")) {
+      return NextResponse.next();
+    }
+
+    const isAuthenticated = await verifyAdminSession(request);
+    if (!isAuthenticated) {
+      const loginUrl = new URL("/admin/login", request.url);
+      loginUrl.searchParams.set("from", pathname);
+      return NextResponse.redirect(loginUrl);
     }
   }
 
@@ -24,5 +41,5 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin/:path*"],
+  matcher: ["/admin", "/admin/:path*"],
 };

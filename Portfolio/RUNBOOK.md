@@ -10,6 +10,7 @@ This document details remediation procedures for production anomalies across Ver
   1. Check GitHub App settings: Verify webhook delivery logs under **App Settings > Advanced**.
   2. Verify FastAPI logs on Render for `POST /api/v1/webhooks/github` 401/403 HMAC errors.
   3. Ensure `GITHUB_WEBHOOK_SECRET` in Render environment matches the secret in GitHub.
+  4. Verify upstream reverse-proxy / ingress request-size limits align with `GITHUB_WEBHOOK_MAX_BYTES` (default `1048576` bytes / 1 MiB) so oversized unauthenticated payloads are rejected (`413`) at the edge before reaching application memory.
 - **Remediation**:
   - If a webhook was dropped, trigger the scheduled fallback manually via:
     `POST https://api.portfolio.os/api/v1/internal/poll/github` with header `X-Internal-Secret: <INTERNAL_POLL_SECRET>`.
