@@ -34,7 +34,8 @@ class KnowledgeGraphService:
                     response = await client.post(url, headers=headers, params=params)
                     results[path] = response.status_code == 200
                     logger.info("ISR revalidation for '%s': status %d", path, response.status_code)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001
+                    # Best-effort post-commit ISR revalidation; BaseException/CancelledError propagate.
                     logger.warning(
                         "Failed to trigger revalidation for '%s': %s",
                         path,

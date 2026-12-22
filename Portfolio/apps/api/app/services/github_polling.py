@@ -141,7 +141,8 @@ async def poll_configured_github_repositories(
 
         try:
             raw_item = await github_connector.fetch_repository(owner, repo)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
+            # Isolate per-repo GitHub/auth failures; BaseException/CancelledError propagate.
             failed += 1
             logger.warning("GitHub fetch failed for '%s': %s", repo_entry, type(exc).__name__)
             results.append(
@@ -216,7 +217,8 @@ async def poll_configured_github_repositories(
             await db.rollback()
             logger.error("Database persistence failed for '%s': %s", repo_entry, type(exc).__name__)
             raise DatabasePollingError("Database persistence failure during GitHub polling.") from exc
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
+            # Isolate non-DB agent/Gemini failures after DB errors re-raise; BaseException/CancelledError propagate.
             failed += 1
             logger.warning("GitHub agent processing failed for '%s': %s", repo_entry, type(exc).__name__)
             results.append(

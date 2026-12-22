@@ -521,7 +521,8 @@ class Settings(BaseSettings):
                 except json.JSONDecodeError as exc:
                     raise ValueError("ALLOWED_HOSTS JSON string must be a valid list.") from exc
                 if not isinstance(parsed, list):
-                    raise ValueError("ALLOWED_HOSTS JSON value must be a list.")
+                    # Pydantic v2 wraps ValueError (not TypeError) into ValidationError.
+                    raise ValueError("ALLOWED_HOSTS JSON value must be a list.")  # noqa: TRY004
                 raw_items = parsed
             else:
                 raw_items = stripped.split(",")
@@ -534,7 +535,8 @@ class Settings(BaseSettings):
         seen: set[str] = set()
         for item in raw_items:
             if not isinstance(item, str):
-                raise ValueError("Each ALLOWED_HOSTS entry must be a hostname string.")
+                # Pydantic v2 wraps ValueError (not TypeError) into ValidationError.
+                raise ValueError("Each ALLOWED_HOSTS entry must be a hostname string.")  # noqa: TRY004
             host = item.strip().lower()
             if not host:
                 continue
@@ -570,7 +572,8 @@ class Settings(BaseSettings):
                 except json.JSONDecodeError as exc:
                     raise ValueError("CORS_ORIGINS JSON string must be a valid list.") from exc
                 if not isinstance(parsed, list):
-                    raise ValueError("CORS_ORIGINS JSON value must be a list.")
+                    # Pydantic v2 wraps ValueError (not TypeError) into ValidationError.
+                    raise ValueError("CORS_ORIGINS JSON value must be a list.")  # noqa: TRY004
                 raw_items = parsed
             else:
                 raw_items = stripped.split(",")
@@ -583,7 +586,8 @@ class Settings(BaseSettings):
         seen: set[str] = set()
         for item in raw_items:
             if not isinstance(item, str):
-                raise ValueError("Each CORS_ORIGINS entry must be a string URL origin.")
+                # Pydantic v2 wraps ValueError (not TypeError) into ValidationError.
+                raise ValueError("Each CORS_ORIGINS entry must be a string URL origin.")  # noqa: TRY004
             origin = item.strip().rstrip("/")
             if not origin:
                 continue
@@ -619,7 +623,8 @@ class Settings(BaseSettings):
         if v is None:
             return ""
         if not isinstance(v, str):
-            raise ValueError("CORS_ALLOW_ORIGIN_REGEX must be a regex string.")
+            # Pydantic v2 wraps ValueError (not TypeError) into ValidationError.
+            raise ValueError("CORS_ALLOW_ORIGIN_REGEX must be a regex string.")  # noqa: TRY004
         pattern = v.strip()
         if not pattern:
             return ""
@@ -641,7 +646,8 @@ class Settings(BaseSettings):
                 except json.JSONDecodeError as exc:
                     raise ValueError("GITHUB_REPOSITORIES JSON string must be a valid list.") from exc
                 if not isinstance(parsed, list):
-                    raise ValueError("GITHUB_REPOSITORIES JSON value must be a list.")
+                    # Pydantic v2 wraps ValueError (not TypeError) into ValidationError.
+                    raise ValueError("GITHUB_REPOSITORIES JSON value must be a list.")  # noqa: TRY004
                 raw_items = parsed
             else:
                 raw_items = stripped.split(",")
@@ -654,7 +660,8 @@ class Settings(BaseSettings):
         seen = set()
         for item in raw_items:
             if not isinstance(item, str):
-                raise ValueError("Each GITHUB_REPOSITORIES entry must be a string in 'owner/repo' format.")
+                # Pydantic v2 wraps ValueError (not TypeError) into ValidationError.
+                raise ValueError("Each GITHUB_REPOSITORIES entry must be a string in 'owner/repo' format.")  # noqa: TRY004
             repo = item.strip()
             if not repo:
                 continue

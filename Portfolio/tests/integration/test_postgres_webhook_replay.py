@@ -974,6 +974,38 @@ async def test_pg_worker_a_loses_lease_during_ai_fenced_at_proposal_persistence(
         assert payload_final.lease_token is None
 
 
+async def _observe_blocked_worker(
+    observer_session: AsyncSession,
+    *,
+    holder_pid: int,
+    expires_at: datetime,
+) -> tuple[bool, bool]:
+    """
+    Observes whether another session in the current database is actively blocked in PostgreSQL
+    on a lock held by `holder_pid`, and whether `clock_timestamp() < expires_at` at that instant.
+    Rolling back at the end of each check ends the observer transaction so PostgreSQL refreshes
+    its per-transaction pg_stat_activity snapshot on every poll iteration.
+    """
+    try:
+        row = (
+            await observer_session.execute(
+                text(
+                    "SELECT "
+                    "  COUNT(*) AS blocked_count, "
+                    "  COALESCE(BOOL_AND(clock_timestamp() < :expires_at), FALSE) AS lease_valid "
+                    "FROM pg_stat_activity AS sa "
+                    "WHERE sa.datname = current_database() "
+                    "  AND sa.wait_event_type = 'Lock' "
+                    "  AND CAST(:holder_pid AS integer) = ANY(pg_blocking_pids(sa.pid))"
+                ),
+                {"holder_pid": holder_pid, "expires_at": expires_at},
+            )
+        ).one()
+        return (int(row.blocked_count or 0) >= 1, bool(row.lease_valid))
+    finally:
+        await observer_session.rollback()
+
+
 @pytest.mark.asyncio
 async def test_pg_persist_fenced_proposal_waits_for_lock_and_rejects_expired_lease(
     pg_session_factory: async_sessionmaker[AsyncSession],
@@ -981,8 +1013,10 @@ async def test_pg_persist_fenced_proposal_waits_for_lock_and_rejects_expired_lea
 ) -> None:
     """
     Task 3: Genuine PostgreSQL row-lock contention across lease expiration.
-    Session 1 holds a non-mutating FOR UPDATE lock while the lease expires in DB wall-clock
-    time; waiting Session 2 evaluates post-lock clock_timestamp() and rejects before propose_change.
+    Session 1 holds a non-mutating FOR UPDATE lock while an independent observer verifies
+    Session 2 is blocked on Session 1's lock before lease expiry; after DB clock_timestamp()
+    passes lease_expires_at and Session 1 releases its lock, waiting Session 2 evaluates
+    post-lock clock_timestamp() and rejects with WebhookLeaseLostError before propose_change.
     """
     raw_sha = hashlib.sha256(b"pg-lock-wait-across-expiry").hexdigest()
     async with pg_session_factory() as setup_session:
@@ -991,7 +1025,7 @@ async def test_pg_persist_fenced_proposal_waits_for_lock_and_rejects_expired_lea
             delivery_id=uuid4(),
             payload_sha256=raw_sha,
             event_type="push",
-            lease_seconds=2,
+            lease_seconds=5,
         )
         assert claim.decision == WebhookClaimDecision.CLAIMED
         assert claim.lease_token is not None
@@ -1026,59 +1060,89 @@ async def test_pg_persist_fenced_proposal_waits_for_lock_and_rejects_expired_lea
                 ),
             )
 
-    async with pg_session_factory() as holder_session:
-        locked_row = (
-            await holder_session.execute(
-                text(
-                    "SELECT lease_token, lease_expires_at "
-                    "FROM github_webhook_payloads WHERE payload_sha256 = :sha FOR UPDATE"
-                ),
-                {"sha": raw_sha},
-            )
-        ).one()
-        assert locked_row.lease_token == lease_token
-        expires_at = locked_row.lease_expires_at
+    worker_task: asyncio.Task[dict[str, Any]] | None = None
+    try:
+        async with (
+            pg_session_factory() as holder_session,
+            pg_session_factory() as observer_session,
+        ):
+            holder_pid = await holder_session.scalar(text("SELECT pg_backend_pid()"))
+            assert isinstance(holder_pid, int)
 
-        worker_task = asyncio.create_task(run_waiting_worker())
-        await asyncio.wait_for(worker_started.wait(), timeout=2.0)
-
-        # Confirm worker_task is genuinely blocked on PostgreSQL's row lock before expiry.
-        lock_observed = False
-        for _ in range(40):
-            lock_count = await holder_session.scalar(
-                text(
-                    "SELECT COUNT(*) FROM pg_stat_activity "
-                    "WHERE datname = current_database() "
-                    "AND pid <> pg_backend_pid() "
-                    "AND wait_event_type = 'Lock'"
+            locked_row = (
+                await holder_session.execute(
+                    text(
+                        "SELECT lease_token, lease_expires_at "
+                        "FROM github_webhook_payloads WHERE payload_sha256 = :sha FOR UPDATE"
+                    ),
+                    {"sha": raw_sha},
                 )
-            )
-            if lock_count and lock_count >= 1:
-                lock_observed = True
-                break
-            await asyncio.sleep(0.05)
-        assert lock_observed is True
-        assert not worker_task.done()
+            ).one()
+            assert locked_row.lease_token == lease_token
+            expires_at = locked_row.lease_expires_at
 
-        # Hold the non-mutating FOR UPDATE lock until DB clock_timestamp() passes lease_expires_at.
-        expired_while_locked = False
-        for _ in range(50):
-            is_expired = await holder_session.scalar(
-                text("SELECT clock_timestamp() > :expires_at"),
+            already_expired = await holder_session.scalar(
+                text("SELECT clock_timestamp() >= :expires_at"),
                 {"expires_at": expires_at},
             )
-            if is_expired:
-                expired_while_locked = True
-                break
-            await asyncio.sleep(0.1)
-        assert expired_while_locked is True
-        assert not worker_task.done()
+            assert already_expired is False
 
-        # Release lock without mutating lease_token.
-        await holder_session.rollback()
+            worker_task = asyncio.create_task(run_waiting_worker())
+            await asyncio.wait_for(worker_started.wait(), timeout=2.0)
 
-    with pytest.raises(WebhookLeaseLostError):
-        await asyncio.wait_for(worker_task, timeout=5.0)
+            # Confirm worker_task is genuinely blocked on holder_pid's row lock BEFORE lease expiry.
+            lock_observed = False
+            observed_before_expiry = False
+            for _ in range(80):
+                blocked, lease_valid = await _observe_blocked_worker(
+                    observer_session,
+                    holder_pid=holder_pid,
+                    expires_at=expires_at,
+                )
+                if blocked:
+                    lock_observed = True
+                    observed_before_expiry = lease_valid
+                    break
+                if worker_task.done():
+                    break
+                await asyncio.sleep(0.05)
+
+            assert lock_observed is True
+            assert observed_before_expiry is True
+            assert not worker_task.done()
+
+            # Hold the non-mutating FOR UPDATE lock until DB clock_timestamp() passes lease_expires_at.
+            expired_while_locked = False
+            for _ in range(100):
+                is_expired = await holder_session.scalar(
+                    text("SELECT clock_timestamp() > :expires_at"),
+                    {"expires_at": expires_at},
+                )
+                if is_expired:
+                    expired_while_locked = True
+                    break
+                await asyncio.sleep(0.1)
+
+            assert expired_while_locked is True
+            assert not worker_task.done()
+
+            still_blocked, _ = await _observe_blocked_worker(
+                observer_session,
+                holder_pid=holder_pid,
+                expires_at=expires_at,
+            )
+            assert still_blocked is True
+
+            # Release lock without mutating lease_token.
+            await holder_session.rollback()
+
+        with pytest.raises(WebhookLeaseLostError):
+            await asyncio.wait_for(worker_task, timeout=5.0)
+    finally:
+        if worker_task is not None and not worker_task.done():
+            worker_task.cancel()
+        if worker_task is not None:
+            await asyncio.gather(worker_task, return_exceptions=True)
 
     assert propose_called is False
     async with pg_session_factory() as verify_session:

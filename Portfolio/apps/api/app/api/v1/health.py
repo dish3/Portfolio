@@ -51,7 +51,8 @@ async def get_db_health(db: AsyncSession = Depends(get_db)) -> dict:
             "skills_count": skills_count,
             "pending_changes_count": pending_changes_count,
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
+        # Admin diagnostic boundary returns redacted error; BaseException/CancelledError propagate.
         return {
             "status": "error",
             "error_type": type(e).__name__,

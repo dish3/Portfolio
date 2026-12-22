@@ -3,6 +3,7 @@ Test Suite for Backend Configuration Management.
 """
 
 import secrets
+from textwrap import dedent
 
 import pytest
 from pydantic import ValidationError
@@ -518,12 +519,11 @@ def test_cors_origins_dotenv_comma_separated_and_other_complex_fields(
 
     dotenv_file = tmp_path / ".env.comma"
     dotenv_file.write_text(
-        "\n".join(
-            [
-                "ENVIRONMENT=development",
-                "CORS_ORIGINS=http://localhost:3000, https://portfolio.vercel.app/",
-                'GITHUB_REPOSITORIES=["octocat/hello-world", "octocat/spoon-knife"]',
-            ]
+        dedent(
+            """\
+            ENVIRONMENT=development
+            CORS_ORIGINS=http://localhost:3000, https://portfolio.vercel.app/
+            GITHUB_REPOSITORIES=["octocat/hello-world", "octocat/spoon-knife"]"""
         ),
         encoding="utf-8",
     )

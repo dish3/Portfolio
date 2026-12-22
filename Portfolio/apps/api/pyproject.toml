@@ -32,3 +32,14 @@ dev = [
     "ruff>=0.4.0",
     "mypy>=1.10.0"
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# FastAPI evaluates Depends(), Security(), Query(), and Header() per-request rather than
+# as mutable default objects; keep idiomatic dependency injection signatures intact.
+"app/api/v1/admin.py" = ["B008"]
+"app/api/v1/health.py" = ["B008"]
+"app/api/v1/internal.py" = ["B008"]
+"app/api/v1/projects.py" = ["B008"]
+"app/api/v1/skills.py" = ["B008"]
+"app/api/v1/webhooks.py" = ["B008"]
+"app/core/security.py" = ["B008"]
