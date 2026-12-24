@@ -346,3 +346,51 @@ class GitHubWebhookDelivery(Base):
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=func.now()
     )
+
+
+class AdminRevokedSession(Base):
+    __tablename__ = "admin_revoked_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "length(btrim(subject)) > 0",
+            name="chk_admin_revoked_sessions_subject_nonempty",
+        ),
+        CheckConstraint(
+            "length(btrim(reason)) > 0",
+            name="chk_admin_revoked_sessions_reason_nonempty",
+        ),
+        Index("idx_admin_revoked_sessions_expires_at", "expires_at"),
+    )
+
+    jti: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    subject: Mapped[str] = mapped_column(Text, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="logout")
+    revoked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AdminAuthRateLimit(Base):
+    __tablename__ = "admin_auth_rate_limits"
+    __table_args__ = (
+        CheckConstraint(
+            "bucket_key ~ '^[0-9a-f]{64}$'",
+            name="chk_admin_auth_rate_limits_bucket_hex",
+        ),
+        CheckConstraint(
+            "attempt_count >= 0",
+            name="chk_admin_auth_rate_limits_attempt_count",
+        ),
+        Index("idx_admin_auth_rate_limits_locked_until", "locked_until"),
+    )
+
+    bucket_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    window_started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=func.now()
+    )
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=func.now(), onupdate=func.now()
+    )

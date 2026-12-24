@@ -127,8 +127,8 @@ describe("Authenticated /api/admin/* BFF Authorization", () => {
     });
 
     // Unauthenticated request carrying browser-supplied admin/identity headers still fails 401
-    const fetchMock = vi.fn();
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const unauthFetchMock = vi.fn();
+    globalThis.fetch = unauthFetchMock as unknown as typeof fetch;
     const spoofedUnauth = await getPendingRoute(
       buildBffRequest("/api/admin/pending", {
         headers: {
@@ -140,18 +140,27 @@ describe("Authenticated /api/admin/* BFF Authorization", () => {
       })
     );
     expect(spoofedUnauth.status).toBe(401);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(unauthFetchMock).not.toHaveBeenCalled();
 
-    // Valid session forwards to allowlisted backend path with server-only X-Admin-API-Key
-    fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify([{ id: VALID_CHANGE_UUID, entity_type: "project" }]), {
+    const upstreamCalls: Array<[string, RequestInit]> = [];
+    const authFetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (/\/api\/v1\/admin\/auth\/sessions\/[0-9a-f-]{36}$/i.test(url)) {
+        return new Response(JSON.stringify({ revoked: false }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      upstreamCalls.push([url, init ?? {}]);
+      return new Response(JSON.stringify([{ id: VALID_CHANGE_UUID, entity_type: "project" }]), {
         status: 200,
         headers: {
           "content-type": "application/json",
           "x-admin-api-key": "should_not_pass_through",
         },
-      })
-    );
+      });
+    });
+    globalThis.fetch = authFetchMock as unknown as typeof fetch;
 
     const authReq = buildBffRequest("/api/admin/pending", {
       cookieValue: validToken,
@@ -166,8 +175,8 @@ describe("Authenticated /api/admin/* BFF Authorization", () => {
     expect(okRes.headers.get("cache-control")).toBe("no-store");
     expect(okRes.headers.get("x-admin-api-key")).toBeNull();
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [calledUrl, calledInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(upstreamCalls).toHaveLength(1);
+    const [calledUrl, calledInit] = upstreamCalls[0];
     expect(calledUrl).toBe("http://127.0.0.1:8000/api/v1/admin/pending");
     expect(calledInit.method).toBe("GET");
     expect(calledInit.redirect).toBe("manual");
@@ -186,26 +195,33 @@ describe("Authenticated /api/admin/* BFF Authorization", () => {
       role: "admin",
     });
 
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ detail: `Error using key ${TEST_BACKEND_ADMIN_KEY}` }),
-          { status: 500, headers: { "content-type": "application/json" } }
-        )
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify([{ platform: "github", enabled: true }]), {
+    const upstreamCalls: Array<[string, RequestInit]> = [];
+    const upstreamResponses = [
+      new Response(
+        JSON.stringify({ detail: `Error using key ${TEST_BACKEND_ADMIN_KEY}` }),
+        { status: 500, headers: { "content-type": "application/json" } }
+      ),
+      new Response(JSON.stringify([{ platform: "github", enabled: true }]), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+      new Response(JSON.stringify({ id: VALID_CHANGE_UUID, decision: "approved" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    ];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (/\/api\/v1\/admin\/auth\/sessions\/[0-9a-f-]{36}$/i.test(url)) {
+        return new Response(JSON.stringify({ revoked: false }), {
           status: 200,
           headers: { "content-type": "application/json" },
-        })
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ id: VALID_CHANGE_UUID, decision: "approved" }), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        })
-      );
+        });
+      }
+      upstreamCalls.push([url, init ?? {}]);
+      return upstreamResponses.shift() as Response;
+    });
 
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -221,7 +237,7 @@ describe("Authenticated /api/admin/* BFF Authorization", () => {
       buildBffRequest("/api/admin/connectors", { cookieValue: validToken })
     );
     expect(connRes.status).toBe(200);
-    expect(fetchMock.mock.calls[1][0]).toBe("http://127.0.0.1:8000/api/v1/admin/connectors");
+    expect(upstreamCalls[1][0]).toBe("http://127.0.0.1:8000/api/v1/admin/connectors");
 
     const reviewRes = await postReviewRoute(
       buildBffRequest(`/api/admin/pending/${VALID_CHANGE_UUID}/review`, {
@@ -236,23 +252,34 @@ describe("Authenticated /api/admin/* BFF Authorization", () => {
       { params: Promise.resolve({ changeId: VALID_CHANGE_UUID }) }
     );
     expect(reviewRes.status).toBe(200);
-    expect(fetchMock.mock.calls[2][0]).toBe(
+    expect(upstreamCalls[2][0]).toBe(
       `http://127.0.0.1:8000/api/v1/admin/pending/${VALID_CHANGE_UUID}/review`
     );
-    const forwardedBody = JSON.parse(String(fetchMock.mock.calls[2][1].body));
+    const forwardedBody = JSON.parse(String(upstreamCalls[2][1].body));
     expect(forwardedBody).toEqual({
       decision: "approved",
       patch: { title: "Safe Title" },
     });
   });
 
-  it("rejects disallowed HTTP methods, invalid UUIDs, query params, and disallowed payloads before fetch", async () => {
+  it("rejects disallowed HTTP methods, invalid UUIDs, query params, and disallowed payloads before upstream forward", async () => {
     const validToken = await createAdminSessionToken({
       id: "admin-1",
       email: "owner@portfolio.test",
       role: "admin",
     });
-    const fetchMock = vi.fn();
+    const upstreamCalls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (/\/api\/v1\/admin\/auth\/sessions\/[0-9a-f-]{36}$/i.test(url)) {
+        return new Response(JSON.stringify({ revoked: false }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      upstreamCalls.push(url);
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     // Disallowed method
@@ -292,7 +319,39 @@ describe("Authenticated /api/admin/* BFF Authorization", () => {
       { params: Promise.resolve({ changeId: VALID_CHANGE_UUID }) }
     );
     expect(badDecisionRes.status).toBe(400);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(upstreamCalls).toHaveLength(0);
+  });
+
+  it("rejects revoked sessions with 401 and fails closed with 503 when revocation store is unavailable", async () => {
+    const jti = "11111111-2222-4333-8444-555555555555";
+    const validToken = await createAdminSessionToken(
+      { id: "admin-1", email: "owner@portfolio.test", role: "admin" },
+      { jti }
+    );
+
+    const upstreamCalls: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/api/v1/admin/auth/sessions/")) {
+        return new Response(JSON.stringify({ jti, revoked: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      upstreamCalls.push(url);
+      return new Response(JSON.stringify([]), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    expect((await middleware(buildBffRequest("/api/admin/pending", { cookieValue: validToken }))).status).toBe(401);
+    expect((await getPendingRoute(buildBffRequest("/api/admin/pending", { cookieValue: validToken }))).status).toBe(401);
+    expect(upstreamCalls).toHaveLength(0);
+
+    globalThis.fetch = vi.fn(async () => {
+      return new Response(JSON.stringify({ detail: "db offline" }), { status: 503 });
+    }) as unknown as typeof fetch;
+
+    expect((await middleware(buildBffRequest("/api/admin/pending", { cookieValue: validToken }))).status).toBe(503);
+    expect((await getPendingRoute(buildBffRequest("/api/admin/pending", { cookieValue: validToken }))).status).toBe(503);
   });
 
   it("fails closed in production and when ADMIN_API_KEY is missing without calling backend", async () => {

@@ -15,6 +15,8 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 
 from apps.api.app.models import db_models
 from apps.api.app.models.db_models import (
+    AdminAuthRateLimit,
+    AdminRevokedSession,
     Base,
     Certificate,
     Connector,
@@ -161,17 +163,20 @@ def test_project_response_normalizes_null_tech_stack() -> None:
 
 
 def test_sql_migrations_match_orm_tables_and_columns() -> None:
-    """Phase 3 / C2-E.5-B: Verifies 001 + 002 + 003 SQL migrations match ORM table/column names."""
+    """Phase 3 / C2-E.5-D: Verifies 001 + 002 + 003 + 004 SQL migrations match ORM table/column names."""
     repo_root = Path(__file__).resolve().parents[2]
     sql_001 = (repo_root / "database" / "migrations" / "001_initial_schema.sql").read_text(encoding="utf-8")
     sql_002 = (repo_root / "database" / "migrations" / "002_pending_changes_dedup.sql").read_text(encoding="utf-8")
     sql_003 = (
         repo_root / "database" / "migrations" / "003_github_webhook_replay_protection.sql"
     ).read_text(encoding="utf-8")
+    sql_004 = (
+        repo_root / "database" / "migrations" / "004_admin_auth_security.sql"
+    ).read_text(encoding="utf-8")
 
     table_blocks = re.findall(
         r"create table if not exists\s+([a-z_]+)\s*\((.*?)\n\);",
-        f"{sql_001}\n{sql_003}",
+        f"{sql_001}\n{sql_003}\n{sql_004}",
         flags=re.IGNORECASE | re.DOTALL,
     )
     sql_columns: dict[str, set[str]] = {}
@@ -220,3 +225,28 @@ def test_github_webhook_replay_table_metadata() -> None:
         "idx_github_webhook_deliveries_payload_sha256",
         "idx_github_webhook_deliveries_received_at",
     }.issubset(delivery_indexes)
+
+
+def test_admin_auth_security_table_metadata() -> None:
+    """Verifies ORM constraints and indexes for migration 004 admin auth tables."""
+    revoked_constraints = {
+        c.name for c in AdminRevokedSession.__table__.constraints if getattr(c, "name", None)
+    }
+    assert {
+        "chk_admin_revoked_sessions_subject_nonempty",
+        "chk_admin_revoked_sessions_reason_nonempty",
+    }.issubset(revoked_constraints)
+    assert "idx_admin_revoked_sessions_expires_at" in {
+        idx.name for idx in AdminRevokedSession.__table__.indexes
+    }
+
+    rate_constraints = {
+        c.name for c in AdminAuthRateLimit.__table__.constraints if getattr(c, "name", None)
+    }
+    assert {
+        "chk_admin_auth_rate_limits_bucket_hex",
+        "chk_admin_auth_rate_limits_attempt_count",
+    }.issubset(rate_constraints)
+    assert "idx_admin_auth_rate_limits_locked_until" in {
+        idx.name for idx in AdminAuthRateLimit.__table__.indexes
+    }

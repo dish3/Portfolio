@@ -2,8 +2,19 @@ import React from "react";
 import Link from "next/link";
 import { Lock, ArrowLeft, Shield } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { AdminDisabledState } from "@/components/admin/admin-disabled-state";
+import { AdminLoginForm } from "@/components/admin/admin-login-form";
+import { isAdminSessionConfigured, isProductionAdminDisabled } from "@/lib/auth";
+import { isProductionLikeEnvironment } from "@/lib/env";
 
 export default function AdminLoginPage() {
+  if (
+    isProductionAdminDisabled() ||
+    (isProductionLikeEnvironment() && !isAdminSessionConfigured())
+  ) {
+    return <AdminDisabledState />;
+  }
+
   return (
     <div className="min-h-screen flex items-center justify-center p-6 bg-background">
       <div className="max-w-md w-full">
@@ -14,7 +25,7 @@ export default function AdminLoginPage() {
             </div>
             <CardTitle className="text-xl font-mono">NOVA OS Authentication</CardTitle>
             <CardDescription className="text-xs">
-              Administrative authentication required. Production admin access remains disabled until identity login is configured.
+              Administrative authentication required. Sign in with verified local credentials.
             </CardDescription>
           </CardHeader>
 
@@ -22,14 +33,19 @@ export default function AdminLoginPage() {
             <div className="p-3 rounded-lg bg-surface-subtle border border-border-subtle text-xs text-foreground-secondary space-y-1">
               <div className="flex items-center gap-1.5 text-accent-amber font-semibold font-mono">
                 <Shield className="w-3.5 h-3.5" />
-                <span>Login Flow Pending Identity Provider</span>
+                <span>CSRF &amp; Revocation-Protected Session</span>
               </div>
               <p>
-                Signed HMAC-SHA256 session verification is enforced on all admin routes. Interactive sign-in (Supabase Auth / NextAuth) is not yet enabled.
+                Signed HMAC-SHA256 HttpOnly sessions with PostgreSQL revocation tracking are enforced on all admin routes. Production admin access remains disabled.
               </p>
             </div>
 
-            <Link href="/" className="inline-flex items-center gap-1.5 text-xs font-mono text-foreground-muted hover:text-foreground">
+            <AdminLoginForm />
+
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 text-xs font-mono text-foreground-muted hover:text-foreground"
+            >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Return to Public Site</span>
             </Link>

@@ -50,6 +50,7 @@ import {
   verifyAdminSession,
   verifyAdminSessionToken,
 } from "../../apps/web/lib/auth";
+import { AdminSidebar } from "../../apps/web/components/admin/admin-sidebar";
 import {
   classifyRuntimeEnvironment,
   isProductionLikeEnvironment,
@@ -57,6 +58,25 @@ import {
 import { getServerAdminSession } from "../../apps/web/lib/admin-server-auth";
 
 const TEST_SIGNING_SECRET = "0123456789abcdef0123456789abcdef0123456789abcdef";
+const TEST_BACKEND_ADMIN_KEY = "server_only_admin_api_key_value_987654321";
+
+function mockActiveRevocationFetch(revokedSet: Set<string> = new Set()): typeof fetch {
+  return vi.fn(async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const match = /\/api\/v1\/admin\/auth\/sessions\/([0-9a-f-]{36})$/i.exec(url);
+    if (match) {
+      const jti = match[1].toLowerCase();
+      return new Response(JSON.stringify({ jti, revoked: revokedSet.has(jti) }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ detail: "Unexpected fetch call in admin.test.tsx" }), {
+      status: 500,
+      headers: { "content-type": "application/json" },
+    });
+  }) as unknown as typeof fetch;
+}
 
 function buildAdminRequest(
   pathname: string,
@@ -182,20 +202,26 @@ describe("Environment Classification & Fail-Closed Precedence", () => {
 describe("Admin Session Authentication, Web Crypto Verification & Middleware", () => {
   const mutableEnv = process.env as Record<string, string | undefined>;
   const originalSecret = mutableEnv.ADMIN_SESSION_SECRET;
+  const originalAdminApiKey = mutableEnv.ADMIN_API_KEY;
+  const originalBackendUrl = mutableEnv.BACKEND_API_URL;
   const originalNodeEnv = mutableEnv.NODE_ENV;
   const originalVercelEnv = mutableEnv.VERCEL_ENV;
   const originalVercel = mutableEnv.VERCEL;
   const originalAppEnv = mutableEnv.ENVIRONMENT;
   const originalBypass = mutableEnv.ADMIN_BYPASS_DEV;
+  const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
     mutableEnv.ADMIN_SESSION_SECRET = TEST_SIGNING_SECRET;
+    mutableEnv.ADMIN_API_KEY = TEST_BACKEND_ADMIN_KEY;
+    mutableEnv.BACKEND_API_URL = "http://127.0.0.1:8000";
     mutableEnv.NODE_ENV = "test";
     delete mutableEnv.VERCEL_ENV;
     delete mutableEnv.VERCEL;
     delete mutableEnv.ENVIRONMENT;
     delete mutableEnv.ADMIN_BYPASS_DEV;
 
+    globalThis.fetch = mockActiveRevocationFetch();
     cookiesMock.mockReset();
     headersMock.mockReset();
     redirectMock.mockClear();
@@ -205,6 +231,7 @@ describe("Admin Session Authentication, Web Crypto Verification & Middleware", (
   });
 
   afterEach(() => {
+    globalThis.fetch = originalFetch;
     const restore = (key: string, value: string | undefined) => {
       if (value === undefined) {
         delete mutableEnv[key];
@@ -213,6 +240,8 @@ describe("Admin Session Authentication, Web Crypto Verification & Middleware", (
       }
     };
     restore("ADMIN_SESSION_SECRET", originalSecret);
+    restore("ADMIN_API_KEY", originalAdminApiKey);
+    restore("BACKEND_API_URL", originalBackendUrl);
     restore("NODE_ENV", originalNodeEnv);
     restore("VERCEL_ENV", originalVercelEnv);
     restore("VERCEL", originalVercel);
@@ -300,15 +329,19 @@ describe("Admin Session Authentication, Web Crypto Verification & Middleware", (
     expect(await verifyAdminSessionToken(invalidSigToken)).toBeNull();
   });
 
-  it("rejects missing signature or missing algorithm / invalid algorithm even if signed", async () => {
+  it("rejects missing signature, missing/invalid jti, excessive lifetime, or invalid algorithm even if signed", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
+    const validJti = "11111111-2222-4333-8444-555555555555";
     const badPayloads = [
-      { v: 1, alg: "none", sub: "admin-1", email: "a@b.test", role: "admin", iat: nowSec, exp: nowSec + 300 },
-      { v: 1, alg: "HS512", sub: "admin-1", email: "a@b.test", role: "admin", iat: nowSec, exp: nowSec + 300 },
-      { v: 1, sub: "admin-1", email: "a@b.test", role: "admin", iat: nowSec, exp: nowSec + 300 },
-      { v: 2, alg: "HS256", sub: "admin-1", email: "a@b.test", role: "admin", iat: nowSec, exp: nowSec + 300 },
-      { v: 1, alg: "HS256", sub: "user-1", email: "a@b.test", role: "viewer", iat: nowSec, exp: nowSec + 300 },
-      { v: 1, alg: "HS256", sub: "admin-1", email: "a@b.test", role: "admin", iat: nowSec, exp: nowSec },
+      { v: 1, alg: "HS256", sub: "admin-1", email: "a@b.test", role: "admin", iat: nowSec, exp: nowSec + 300 },
+      { v: 1, alg: "HS256", jti: "not-a-uuid", sub: "admin-1", email: "a@b.test", role: "admin", iat: nowSec, exp: nowSec + 300 },
+      { v: 1, alg: "HS256", jti: validJti, sub: "admin-1", email: "a@b.test", role: "admin", iat: nowSec, exp: nowSec + 999999 },
+      { v: 1, alg: "none", jti: validJti, sub: "admin-1", email: "a@b.test", role: "admin", iat: nowSec, exp: nowSec + 300 },
+      { v: 1, alg: "HS512", jti: validJti, sub: "admin-1", email: "a@b.test", role: "admin", iat: nowSec, exp: nowSec + 300 },
+      { v: 1, jti: validJti, sub: "admin-1", email: "a@b.test", role: "admin", iat: nowSec, exp: nowSec + 300 },
+      { v: 2, alg: "HS256", jti: validJti, sub: "admin-1", email: "a@b.test", role: "admin", iat: nowSec, exp: nowSec + 300 },
+      { v: 1, alg: "HS256", jti: validJti, sub: "user-1", email: "a@b.test", role: "viewer", iat: nowSec, exp: nowSec + 300 },
+      { v: 1, alg: "HS256", jti: validJti, sub: "admin-1", email: "a@b.test", role: "admin", iat: nowSec, exp: nowSec },
     ];
 
     for (const payload of badPayloads) {
@@ -521,16 +554,22 @@ describe("Admin Session Authentication, Web Crypto Verification & Middleware", (
 describe("Server Component Authorization (Independent of Middleware)", () => {
   const mutableEnv = process.env as Record<string, string | undefined>;
   const originalSecret = mutableEnv.ADMIN_SESSION_SECRET;
+  const originalAdminApiKey = mutableEnv.ADMIN_API_KEY;
+  const originalBackendUrl = mutableEnv.BACKEND_API_URL;
   const originalNodeEnv = mutableEnv.NODE_ENV;
   const originalVercelEnv = mutableEnv.VERCEL_ENV;
   const originalAppEnv = mutableEnv.ENVIRONMENT;
+  const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
     mutableEnv.ADMIN_SESSION_SECRET = TEST_SIGNING_SECRET;
+    mutableEnv.ADMIN_API_KEY = TEST_BACKEND_ADMIN_KEY;
+    mutableEnv.BACKEND_API_URL = "http://127.0.0.1:8000";
     mutableEnv.NODE_ENV = "test";
     delete mutableEnv.VERCEL_ENV;
     delete mutableEnv.ENVIRONMENT;
 
+    globalThis.fetch = mockActiveRevocationFetch();
     cookiesMock.mockReset();
     headersMock.mockReset();
     redirectMock.mockClear();
@@ -540,6 +579,7 @@ describe("Server Component Authorization (Independent of Middleware)", () => {
   });
 
   afterEach(() => {
+    globalThis.fetch = originalFetch;
     const restore = (key: string, value: string | undefined) => {
       if (value === undefined) {
         delete mutableEnv[key];
@@ -548,6 +588,8 @@ describe("Server Component Authorization (Independent of Middleware)", () => {
       }
     };
     restore("ADMIN_SESSION_SECRET", originalSecret);
+    restore("ADMIN_API_KEY", originalAdminApiKey);
+    restore("BACKEND_API_URL", originalBackendUrl);
     restore("NODE_ENV", originalNodeEnv);
     restore("VERCEL_ENV", originalVercelEnv);
     restore("ENVIRONMENT", originalAppEnv);
@@ -671,5 +713,47 @@ describe("Server Component Authorization (Independent of Middleware)", () => {
     const dashboardHtml = renderToStaticMarkup(await AdminDashboardPage());
     expect(dashboardHtml).toContain("Admin Portal Disabled");
     expect(dashboardHtml).not.toContain("Admin Control Surface");
+  });
+
+  it("rejects revoked sessions and fails closed (503/disabled) when revocation store is unavailable", async () => {
+    const revokedJti = "22222222-3333-4444-8555-666666666666";
+    const token = await createAdminSessionToken(
+      { id: "admin-1", email: "owner@portfolio.test", role: "admin" },
+      { jti: revokedJti }
+    );
+    cookiesMock.mockResolvedValue({
+      get: (name: string) => (name === ADMIN_COOKIE_NAME ? { value: token } : undefined),
+    });
+
+    // 1. Revoked jti rejected everywhere
+    globalThis.fetch = mockActiveRevocationFetch(new Set([revokedJti]));
+    expect(await getServerAdminSession()).toEqual({
+      status: "unauthenticated",
+      authenticated: false,
+      user: null,
+      reason: "missing_or_invalid_session",
+    });
+    await expect(AdminDashboardPage()).rejects.toThrow("NEXT_REDIRECT:/admin/login");
+    const mwRevoked = await middleware(buildAdminRequest("/admin/pending", { cookieValue: token }));
+    expect(mwRevoked.status).toBe(307);
+
+    // 2. Unavailable revocation store fails closed without granting access
+    globalThis.fetch = vi.fn(async () => {
+      throw new Error("ECONNREFUSED");
+    }) as unknown as typeof fetch;
+    expect(await getServerAdminSession()).toEqual({
+      status: "disabled",
+      authenticated: false,
+      user: null,
+      reason: "revocation_storage_unavailable",
+    });
+    const mwUnavailable = await middleware(buildAdminRequest("/admin/pending", { cookieValue: token }));
+    expect(mwUnavailable.status).toBe(503);
+    const unavailableHtml = renderToStaticMarkup(await AdminDashboardPage());
+    expect(unavailableHtml).toContain("Admin Portal Disabled");
+
+    // 3. AdminSidebar renders Sign Out trigger cleanly
+    const sidebarHtml = renderToStaticMarkup(React.createElement(AdminSidebar));
+    expect(sidebarHtml).toContain("Sign Out");
   });
 });

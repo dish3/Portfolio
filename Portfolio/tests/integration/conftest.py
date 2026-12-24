@@ -95,6 +95,8 @@ async def _has_pgvector_extension(conn: AsyncConnection) -> bool:
 async def drop_integration_schema(conn: AsyncConnection) -> None:
     """Drops disposable integration tables in reverse dependency order."""
     for table_name in (
+        "admin_auth_rate_limits",
+        "admin_revoked_sessions",
         "github_webhook_deliveries",
         "github_webhook_payloads",
         "project_skills",
@@ -460,6 +462,15 @@ async def apply_migration_003(conn: AsyncConnection, *, run_twice: bool = True) 
         await execute_sql_script(conn, migration_sql)
 
 
+async def apply_migration_004(conn: AsyncConnection, *, run_twice: bool = True) -> None:
+    """Executes database/migrations/004_admin_auth_security.sql via raw driver SQL."""
+    migration_004_path = _REPO_ROOT / "database" / "migrations" / "004_admin_auth_security.sql"
+    migration_sql = migration_004_path.read_text(encoding="utf-8")
+    iterations = 2 if run_twice else 1
+    for _ in range(iterations):
+        await execute_sql_script(conn, migration_sql)
+
+
 @pytest_asyncio.fixture
 async def has_pgvector_extension(pg_engine: AsyncEngine) -> bool:
     """Reports whether the connected PostgreSQL server provides the pgvector extension."""
@@ -469,11 +480,12 @@ async def has_pgvector_extension(pg_engine: AsyncEngine) -> bool:
 
 @pytest_asyncio.fixture
 async def pg_session_factory(pg_engine: AsyncEngine) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    """Creates isolated tables for the integration test run and applies migrations 002 and 003."""
+    """Creates isolated tables for the integration test run and applies migrations 002, 003, and 004."""
     async with pg_engine.begin() as conn:
         await create_pre_002_schema(conn)
         await apply_migration_002(conn, run_twice=True)
         await apply_migration_003(conn, run_twice=True)
+        await apply_migration_004(conn, run_twice=True)
 
     factory = async_sessionmaker(
         bind=pg_engine,

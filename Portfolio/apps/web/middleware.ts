@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import {
+  getAdminSessionWithStatus,
   isAdminSessionConfigured,
   isProductionAdminDisabled,
-  verifyAdminSession,
 } from "./lib/auth";
 import { isProductionLikeEnvironment } from "./lib/env";
 
@@ -28,8 +28,14 @@ export async function middleware(request: NextRequest) {
       );
     }
 
-    const isAuthenticated = await verifyAdminSession(request);
-    if (!isAuthenticated) {
+    const sessionCheck = await getAdminSessionWithStatus(request);
+    if (sessionCheck.status === "unavailable") {
+      return NextResponse.json(
+        { message: "Administrative session verification is temporarily unavailable." },
+        { status: 503 }
+      );
+    }
+    if (sessionCheck.status !== "authenticated") {
       return NextResponse.json(
         { message: "Administrative authentication required." },
         { status: 401 }
@@ -62,8 +68,14 @@ export async function middleware(request: NextRequest) {
       });
     }
 
-    const isAuthenticated = await verifyAdminSession(request);
-    if (!isAuthenticated) {
+    const sessionCheck = await getAdminSessionWithStatus(request);
+    if (sessionCheck.status === "unavailable") {
+      return NextResponse.json(
+        { message: "Administrative session verification is temporarily unavailable." },
+        { status: 503 }
+      );
+    }
+    if (sessionCheck.status !== "authenticated") {
       const loginUrl = new URL("/admin/login", request.url);
       loginUrl.searchParams.set("from", pathname);
       return NextResponse.redirect(loginUrl);

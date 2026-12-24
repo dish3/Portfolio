@@ -118,3 +118,33 @@ class GitHubPollSummaryResponse(BaseModel):
     proposals_queued: int
     proposals_skipped_duplicate: int = 0
     results: list[GitHubRepoPollResult] = Field(default_factory=list)
+
+
+# Admin Authentication Lifecycle Schemas (C2-E.5-D)
+class AdminAuthLoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=1, max_length=256)
+    client_ip: str = Field(default="unknown", max_length=128)
+
+
+class AdminAuthUserResponse(BaseModel):
+    id: str
+    email: str
+    role: Literal["admin"] = "admin"
+
+
+class AdminAuthLoginResponse(BaseModel):
+    authenticated: Literal[True] = True
+    user: AdminAuthUserResponse
+
+
+class AdminSessionRevokeRequest(BaseModel):
+    jti: UUID
+    subject: str = Field(min_length=1, max_length=200)
+    expires_at: datetime
+    reason: str = Field(default="logout", min_length=1, max_length=64)
+
+
+class AdminSessionRevocationStatusResponse(BaseModel):
+    jti: UUID
+    revoked: bool

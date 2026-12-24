@@ -482,6 +482,8 @@ class Settings(BaseSettings):
     # or be set explicitly in a local .env. Non-development environments require a non-placeholder secret.
     INTERNAL_POLL_SECRET: str = ""
     ADMIN_API_KEY: str = "development_admin_api_key"
+    ADMIN_EMAIL: str = ""
+    ADMIN_PASSWORD_HASH: str = ""
     JWT_SECRET: str = "development_jwt_secret_key_32_characters_minimum"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours

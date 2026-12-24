@@ -1,5 +1,6 @@
 "use client";
 
+import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -14,6 +15,7 @@ import {
   Settings,
   Sparkles,
   ExternalLink,
+  LogOut,
 } from "lucide-react";
 import { clsx } from "clsx";
 
@@ -31,6 +33,48 @@ export const NAV_ITEMS = [
 
 export function AdminSidebar() {
   const pathname = usePathname();
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+
+  const handleSignOut = async () => {
+    setIsSigningOut(true);
+    setSignOutError(null);
+    try {
+      const csrfRes = await fetch("/api/auth/csrf", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!csrfRes.ok) {
+        setSignOutError("Unable to verify sign-out request.");
+        return;
+      }
+      const csrfData = (await csrfRes.json()) as { csrfToken?: unknown };
+      if (typeof csrfData?.csrfToken !== "string" || !csrfData.csrfToken) {
+        setSignOutError("Unable to verify sign-out request.");
+        return;
+      }
+
+      const logoutRes = await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {
+          "X-CSRF-Token": csrfData.csrfToken,
+        },
+      });
+      if (!logoutRes.ok) {
+        setSignOutError("Sign out failed. Please retry.");
+        return;
+      }
+
+      window.location.assign("/admin/login");
+    } catch {
+      setSignOutError("Sign out failed. Please retry.");
+    } finally {
+      setIsSigningOut(false);
+    }
+  };
 
   return (
     <aside className="w-64 border-r border-border bg-surface/90 backdrop-blur-md flex flex-col h-screen sticky top-0">
@@ -73,8 +117,22 @@ export function AdminSidebar() {
         })}
       </nav>
 
-      {/* Footer link to public site */}
-      <div className="p-4 border-t border-border">
+      {/* Footer actions */}
+      <div className="p-4 border-t border-border space-y-2">
+        {signOutError ? (
+          <p className="px-3 text-[11px] font-mono text-red-300" role="alert">
+            {signOutError}
+          </p>
+        ) : null}
+        <button
+          type="button"
+          onClick={handleSignOut}
+          disabled={isSigningOut}
+          className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-mono text-foreground-secondary hover:text-red-300 hover:bg-red-950/30 transition-colors disabled:opacity-50"
+        >
+          <span>{isSigningOut ? "Signing out..." : "Sign Out"}</span>
+          <LogOut className="w-3.5 h-3.5" />
+        </button>
         <Link
           href="/"
           className="flex items-center justify-between px-3 py-2 rounded-lg text-xs font-mono text-foreground-secondary hover:text-foreground hover:bg-surface-hover transition-colors"

@@ -49,6 +49,7 @@ def redact_sensitive_text(value: str) -> str:
         settings.GITHUB_APP_PRIVATE_KEY,
         settings.INTERNAL_POLL_SECRET,
         settings.ADMIN_API_KEY,
+        settings.ADMIN_PASSWORD_HASH,
         settings.JWT_SECRET,
         settings.REVALIDATION_SECRET,
         settings.SUPABASE_SERVICE_ROLE_KEY,
