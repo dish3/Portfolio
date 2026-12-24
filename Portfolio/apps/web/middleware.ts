@@ -52,7 +52,7 @@ export async function middleware(request: NextRequest) {
       );
     }
 
-    if (pathname === "/admin/login" || pathname.startsWith("/admin/login/")) {
+    if (pathname === "/admin/login" || pathname === "/admin/login/") {
       const requestHeaders = new Headers(request.headers);
       requestHeaders.set("x-nova-public-login", "1");
       return NextResponse.next({

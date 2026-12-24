@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const { cookiesMock, headersMock, redirectMock } = vi.hoisted(() => ({
+const { cookiesMock, headersMock, redirectMock, usePathnameMock } = vi.hoisted(() => ({
   cookiesMock: vi.fn(),
   headersMock: vi.fn(),
   redirectMock: vi.fn((url: string) => {
@@ -18,6 +18,7 @@ const { cookiesMock, headersMock, redirectMock } = vi.hoisted(() => ({
     (err as Error & { digest?: string }).digest = `NEXT_REDIRECT;replace;${url};307;`;
     throw err;
   }),
+  usePathnameMock: vi.fn(() => "/admin"),
 }));
 
 vi.mock("next/headers", () => ({
@@ -27,6 +28,7 @@ vi.mock("next/headers", () => ({
 
 vi.mock("next/navigation", () => ({
   redirect: redirectMock,
+  usePathname: usePathnameMock,
 }));
 
 import AdminLayout from "../../apps/web/app/admin/layout";
@@ -197,6 +199,7 @@ describe("Admin Session Authentication, Web Crypto Verification & Middleware", (
     cookiesMock.mockReset();
     headersMock.mockReset();
     redirectMock.mockClear();
+    usePathnameMock.mockReturnValue("/admin");
     cookiesMock.mockResolvedValue({ get: () => undefined });
     headersMock.mockResolvedValue(new Headers());
   });
@@ -531,6 +534,7 @@ describe("Server Component Authorization (Independent of Middleware)", () => {
     cookiesMock.mockReset();
     headersMock.mockReset();
     redirectMock.mockClear();
+    usePathnameMock.mockReturnValue("/admin");
     cookiesMock.mockResolvedValue({ get: () => undefined });
     headersMock.mockResolvedValue(new Headers());
   });
